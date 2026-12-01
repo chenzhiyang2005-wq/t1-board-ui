@@ -1468,8 +1468,25 @@ function b64DecodeUtf8(b64) {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new TextDecoder('utf-8').decode(bytes);
 }
+const BASE_CACHE_KEY = 't1_finance_baseline_cache_v1';
 function getCloudToken() {
-  try { return (localStorage.getItem(TOKEN_KEY) || '').trim(); } catch (e) { return ''; }
+  try {
+    const v = (localStorage.getItem(TOKEN_KEY) || '').trim();
+    if (v) return v;
+  } catch (e) {}
+  try {
+    const m = document.cookie.match(/(?:^|; )t1_tk=([^;]+)/);
+    if (m) return decodeURIComponent(m[1]).trim();
+  } catch (e) {}
+  return '';
+}
+function saveCloudToken(tk) {
+  try { localStorage.setItem(TOKEN_KEY, tk); } catch (e) {}
+  try { document.cookie = 't1_tk=' + encodeURIComponent(tk) + '; max-age=15552000; path=/; SameSite=Lax'; } catch (e) {}
+}
+function clearCloudToken() {
+  try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+  try { document.cookie = 't1_tk=; max-age=0; path=/'; } catch (e) {}
 }
 function setCloudPill(text, cls) {
   const el = document.getElementById('cloudSyncPill');
@@ -1503,7 +1520,10 @@ async function pullFromCloud(silent) {
     const data = await resp.json();
     cloudSha = data.sha;
     const doc = JSON.parse(b64DecodeUtf8(data.content));
-    if (doc.baseline) BASELINE = doc.baseline;
+    if (doc.baseline) {
+      BASELINE = doc.baseline;
+      try { localStorage.setItem(BASE_CACHE_KEY, JSON.stringify(doc.baseline)); } catch (e) {}
+    }
     if (doc.state) {
       STATE = doc.state;
       if (!STATE.longTerm && BASELINE) STATE.longTerm = buildDefaultState().longTerm;
@@ -1595,10 +1615,10 @@ window.unlockWithToken = async () => {
   const tk = (inp.value || '').trim();
   if (!tk) { err.textContent = '请输入同步密钥'; err.style.display = 'block'; return; }
   err.style.display = 'none';
-  localStorage.setItem(TOKEN_KEY, tk);
+  saveCloudToken(tk);
   const ok = await pullFromCloud(true);
   if (!ok) {
-    localStorage.removeItem(TOKEN_KEY);
+    clearCloudToken();
     err.textContent = '连接私有库失败，请检查密钥是否正确或网络是否可连 GitHub';
     err.style.display = 'block';
   } else {
@@ -1616,10 +1636,9 @@ window.onCloudPillClick = () => {
 };
 
 async function bootApp() {
-  // Support one-time #k=<token> auto-import (immediately strips token from URL bar)
   if (location.hash && location.hash.startsWith('#k=')) {
     const tk = decodeURIComponent(location.hash.slice(3)).trim();
-    if (tk) localStorage.setItem(TOKEN_KEY, tk);
+    if (tk) saveCloudToken(tk);
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
   }
   const tk = getCloudToken();
@@ -1628,8 +1647,23 @@ async function bootApp() {
       document.getElementById('cloudLockOverlay').style.display = 'flex';
       return;
     }
+    // Instant open from local cache if available, then refresh in background
+    let renderedFromCache = false;
+    try {
+      const cachedBase = localStorage.getItem(BASE_CACHE_KEY);
+      if (cachedBase) {
+        BASELINE = JSON.parse(cachedBase);
+        STATE = loadState();
+        if (BASELINE && BASELINE.company && BASELINE.company.brand) {
+          document.getElementById('brandTitleSpan').textContent = BASELINE.company.brand + ' · 财务支出与现金流看板';
+        }
+        syncControlsFromState();
+        renderAll();
+        renderedFromCache = true;
+      }
+    } catch (e) {}
     const ok = await pullFromCloud(true);
-    if (!ok) {
+    if (!ok && !renderedFromCache) {
       document.getElementById('cloudLockOverlay').style.display = 'flex';
       const err = document.getElementById('cloudLockErr');
       err.textContent = '无法连接云端私有库，请检查网络或重新输入密钥';
