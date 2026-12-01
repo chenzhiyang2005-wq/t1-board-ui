@@ -1,0 +1,1654 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="T1财务看板">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<title>T1 财务支出与现金流看板</title>
+<style>
+  :root {
+    --bg: #f5f7fa;
+    --card: #ffffff;
+    --ink: #0f172a;
+    --muted: #64748b;
+    --line: #e2e8f0;
+    --primary: #1e3a8a;
+    --primary-soft: #eff6ff;
+    --ok: #059669;
+    --ok-soft: #ecfdf5;
+    --warn: #d97706;
+    --warn-soft: #fffbeb;
+    --danger: #dc2626;
+    --danger-soft: #fef2f2;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 26px 24px 54px;
+    font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", "PingFang SC", sans-serif;
+    background: var(--bg); color: var(--ink); line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1320px; margin: 0 auto; }
+  .num { font-variant-numeric: tabular-nums; font-family: "Segoe UI", "Roboto Mono", monospace; }
+
+  /* Inline Editable */
+  .ed {
+    cursor: pointer; border-bottom: 1px dashed rgba(30, 58, 138, 0.35);
+    padding: 1px 3px; border-radius: 4px; transition: background .12s;
+  }
+  .ed:hover { background: rgba(30, 58, 138, 0.08); }
+  .hero-bank .ed { border-bottom-color: rgba(255,255,255,.55); }
+  .hero-bank .ed:hover { background: rgba(255,255,255,.15); }
+  .ed-input {
+    font-family: "Segoe UI", "Roboto Mono", monospace; font-variant-numeric: tabular-nums;
+    font-size: inherit; font-weight: inherit; color: #0f172a; background: #fff;
+    border: 2px solid #2563eb; border-radius: 6px; padding: 2px 6px; outline: none;
+    min-width: 78px; max-width: 100%;
+  }
+  .ed-hint {
+    font-size: 11.5px; color: var(--primary); background: var(--primary-soft);
+    padding: 4px 10px; border-radius: 999px; font-weight: 600;
+  }
+
+  /* Top Bar */
+  .topbar {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+    margin-bottom: 18px;
+  }
+  .brand { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; margin: 0; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .badge {
+    font-size: 12px; padding: 4px 10px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--line); color: var(--muted);
+  }
+  .badge b { color: var(--ink); }
+  .badge.warn { background: var(--warn-soft); border-color: #fde68a; color: #92400e; }
+
+  /* Hero */
+  .hero { display: grid; grid-template-columns: 1.15fr 1.85fr; gap: 18px; margin-bottom: 20px; }
+  @media (max-width: 960px) { .hero { grid-template-columns: 1fr; } }
+
+  .hero-bank {
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+    color: #fff; border-radius: var(--radius); padding: 24px 26px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    box-shadow: 0 8px 24px rgba(15,23,42,.12);
+  }
+  .hero-bank .lbl { font-size: 13px; color: rgba(255,255,255,.76); display: flex; justify-content: space-between; align-items: center; }
+  .hero-bank .big { font-size: 36px; font-weight: 700; letter-spacing: -0.02em; margin: 10px 0 8px; }
+  .hero-bank .meta {
+    display: flex; flex-wrap: wrap; gap: 12px 16px; padding-top: 14px; margin-top: 10px;
+    border-top: 1px solid rgba(255,255,255,.15); font-size: 12.5px; color: rgba(255,255,255,.88);
+  }
+  .meta-link { cursor: pointer; text-decoration: underline; text-decoration-style: dashed; text-underline-offset: 3px; }
+  .hero-pill { background: rgba(16,185,129,.22); color: #6ee7b7; font-size: 11.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; }
+  .hero-pill.danger { background: rgba(239,68,68,.28); color: #fca5a5; }
+
+  .hero-summary {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 20px 24px; display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .sum-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
+  .sum-top h2 { margin: 0; font-size: 15px; font-weight: 700; }
+  .sum-top .tot { font-size: 24px; font-weight: 700; color: var(--ok); }
+  .plat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 640px) { .plat-grid { grid-template-columns: 1fr; } }
+  .plat-card { background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .plat-card .p-name { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+  .plat-card .p-val { font-size: 18px; font-weight: 700; margin: 4px 0 2px; color: var(--ink); }
+  .plat-card .p-sub { font-size: 11.5px; color: var(--muted); }
+  .sum-foot {
+    display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
+    margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted);
+  }
+
+  /* Cards */
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 22px 24px; margin-bottom: 20px; box-shadow: 0 1px 2px rgba(15,23,42,.03);
+  }
+  .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .card-title { font-size: 16px; font-weight: 700; margin: 0; color: var(--ink); }
+  .card-desc { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+
+  .grid-2 { display: grid; grid-template-columns: 1.12fr 0.88fr; gap: 20px; }
+  .grid-2-eq { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 960px) { .grid-2, .grid-2-eq { grid-template-columns: 1fr; } }
+
+  /* Tabs inside Card 3 */
+  .tabs {
+    display: inline-flex; background: #f1f5f9; padding: 3px; border-radius: 9px; gap: 3px;
+  }
+  .tab-btn {
+    border: none; background: transparent; padding: 6px 12px; border-radius: 7px;
+    font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer; transition: all .15s;
+  }
+  .tab-btn.active {
+    background: #fff; color: var(--primary); box-shadow: 0 1px 3px rgba(15,23,42,.1);
+  }
+
+  /* Controls */
+  .ctrl-bar {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    padding: 12px 14px; background: #f8fafc; border: 1px solid var(--line); border-radius: 10px;
+    margin-bottom: 14px; font-size: 12.5px;
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 6px; }
+  .ctrl-group label { color: var(--muted); font-weight: 500; white-space: nowrap; }
+  select, input[type="number"], input[type="date"], input[type="text"] {
+    padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12.5px;
+    background: #fff; color: var(--ink);
+  }
+  .btn {
+    padding: 6px 12px; border-radius: 7px; border: 1px solid var(--primary);
+    background: var(--primary); color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn.ghost { background: #fff; color: var(--primary); }
+  .btn.danger-ghost { background: #fff; color: var(--danger); border-color: #fecaca; }
+  .btn.sm { padding: 4px 10px; font-size: 12px; }
+  .btn.xs { padding: 2px 7px; font-size: 11.5px; border-radius: 5px; }
+
+  .pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); }
+  .pill.danger { background: var(--danger-soft); color: var(--danger); }
+  .pill.info { background: var(--primary-soft); color: var(--primary); }
+  .pill.gray { background: #f1f5f9; color: var(--muted); }
+
+  .verdict {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 12px 16px; border-radius: 10px; margin-bottom: 14px; font-size: 13px; border: 1px solid;
+  }
+  .verdict.ok { background: var(--ok-soft); border-color: #a7f3d0; color: #065f46; }
+  .verdict.warn { background: var(--warn-soft); border-color: #fde68a; color: #92400e; }
+  .verdict.danger { background: var(--danger-soft); border-color: #fecaca; color: #991b1b; }
+
+  /* Tables */
+  .tbl-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid #eef2f6; text-align: left; vertical-align: middle; }
+  th { color: var(--muted); font-weight: 600; background: #f8fafc; font-size: 12px; white-space: nowrap; }
+  td.r, th.r { text-align: right; }
+  tbody tr:hover td { background: #f8fbff; }
+  tr.row-pay td { background: #fffbeb; }
+  tr.row-danger td { background: #fef2f2; }
+  tr.row-tot td { background: #f1f5f9; font-weight: 700; border-top: 2px solid #cbd5e1; }
+
+  .c-in { color: var(--ok); font-weight: 600; }
+  .c-out { color: var(--danger); font-weight: 600; }
+  .c-zero { color: #cbd5e1; }
+  .pay-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    background: #fef3c7; color: #92400e; border: 1px solid #fde68a;
+    border-radius: 6px; padding: 1px 7px; font-size: 11.5px; font-weight: 600; margin: 1px 4px 1px 0;
+  }
+  .pay-chip.custom { background: #dbeafe; color: #1e40af; border-color: #bfdbfe; }
+  .mini-add {
+    border: 1px dashed #cbd5e1; background: transparent; color: var(--muted);
+    border-radius: 5px; padding: 1px 6px; font-size: 11px; cursor: pointer;
+  }
+  .mini-add:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+  .del-x { border: none; background: none; color: #94a3b8; cursor: pointer; font-weight: 700; padding: 0 3px; font-size: 13px; }
+  .del-x:hover { color: var(--danger); }
+  .ord-btn { border: 1px solid #e2e8f0; background: #fff; color: var(--muted); border-radius: 4px; cursor: pointer; padding: 0 4px; font-size: 11px; line-height: 16px; }
+  .ord-btn:hover { color: var(--primary); border-color: var(--primary); }
+
+  /* Chart */
+  .chart-box { position: relative; width: 100%; overflow-x: auto; }
+  svg.chart { width: 100%; min-width: 680px; height: 270px; display: block; }
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 99; display: none;
+    background: rgba(15,23,42,.95); color: #f8fafc; padding: 10px 12px; border-radius: 8px;
+    font-size: 12px; line-height: 1.6; box-shadow: 0 8px 20px rgba(0,0,0,.22); max-width: 280px;
+  }
+
+  .bar-track { height: 7px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin-top: 5px; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--primary); }
+  .bar-fill.danger { background: var(--danger); }
+  .step-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 640px) { .step-compare { grid-template-columns: 1fr; } }
+  .step-box { padding: 14px 16px; border-radius: 10px; border: 1px solid var(--line); background: #f8fafc; }
+  .step-box.highlight { background: var(--warn-soft); border-color: #fcd34d; }
+  .step-box h4 { margin: 0 0 8px; font-size: 13.5px; }
+  .row-kv { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; padding: 3px 0; gap: 8px; }
+  .row-kv.tot { border-top: 1px dashed #cbd5e1; margin-top: 6px; padding-top: 7px; font-weight: 700; font-size: 13.5px; }
+  .tip-box {
+    margin-top: 14px; padding: 12px 14px; background: #ecfdf5; border-left: 3px solid #059669;
+    border-radius: 0 8px 8px 0; font-size: 12.5px; color: #065f46; line-height: 1.7;
+  }
+  .chk-item {
+    display: flex; gap: 10px; align-items: flex-start; padding: 11px 13px;
+    border: 1px solid var(--line); border-radius: 9px; margin-bottom: 8px; background: #fafbfd;
+    cursor: pointer; font-size: 12.5px;
+  }
+  .chk-item.done { opacity: .6; text-decoration: line-through; }
+  .empty-guide { padding: 16px 18px; border: 1px dashed #94a3b8; border-radius: 10px; background: #f8fafc; font-size: 12.5px; color: #334155; }
+  .toast { position: fixed; right: 24px; bottom: 24px; background: #0f172a; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 13px; display: none; z-index: 200; max-width: calc(100vw - 32px); }
+
+  /* Cloud Lock Overlay & Sync Pill */
+  .cloud-overlay {
+    position: fixed; inset: 0; background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+    display: none; align-items: center; justify-content: center; padding: 20px; z-index: 300;
+  }
+  .cloud-box {
+    background: #fff; color: var(--ink); border-radius: 16px; padding: 26px 24px;
+    width: 100%; max-width: 400px; box-shadow: 0 20px 50px rgba(0,0,0,.35);
+  }
+  .cloud-box h2 { margin: 0 0 6px; font-size: 19px; }
+  .cloud-box p { margin: 0 0 14px; font-size: 13px; color: var(--muted); line-height: 1.6; }
+  .cloud-box input {
+    width: 100%; padding: 11px 12px; border: 1.5px solid var(--line); border-radius: 10px;
+    font-size: 14px; outline: none; margin-bottom: 12px; font-family: monospace;
+  }
+  .cloud-box input:focus { border-color: var(--primary); }
+  .cloud-box .err { color: var(--danger); font-size: 12.5px; margin-bottom: 10px; display: none; }
+  .sync-ok { color: var(--ok) !important; border-color: #a7f3d0 !important; background: var(--ok-soft) !important; }
+  .sync-busy { color: var(--primary) !important; border-color: #bfdbfe !important; background: var(--primary-soft) !important; }
+  .sync-err { color: var(--danger) !important; border-color: #fecaca !important; background: var(--danger-soft) !important; }
+
+  /* Mobile Portrait Responsive */
+  @media (max-width: 720px) {
+    body { padding: max(14px, env(safe-area-inset-top)) 12px 48px; }
+    .brand { font-size: 17px; gap: 6px; }
+    .ed-hint { font-size: 11px; padding: 3px 8px; }
+    .topbar { gap: 10px; margin-bottom: 14px; }
+    .badges { width: 100%; gap: 6px; }
+    .hero-bank { padding: 18px 16px; }
+    .hero-bank .big { font-size: 28px; }
+    .card { padding: 14px 13px; border-radius: 12px; margin-bottom: 14px; }
+    .card-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+    .ctrl-bar { gap: 8px; padding: 10px; }
+    .ctrl-group { width: 100%; justify-content: space-between; }
+    .ctrl-group select, .ctrl-group input { max-width: 62%; font-size: 13px; padding: 6px 8px; }
+    .grid-2, .grid-2-eq, .kpi-grid { grid-template-columns: 1fr !important; gap: 12px; }
+    .tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    table { font-size: 12px; }
+    th, td { padding: 7px 6px; white-space: nowrap; }
+    .btn { min-height: 32px; }
+    .toast { right: 16px; left: 16px; bottom: max(18px, env(safe-area-inset-bottom)); text-align: center; }
+  }
+</style>
+</head>
+<body>
+<div class="cloud-overlay" id="cloudLockOverlay">
+  <div class="cloud-box">
+    <h2>🔒 T1 财务看板云端解锁</h2>
+    <p>本页面为纯空壳应用，不含任何公司数据。请输入你的专属同步密钥，自动连接私有库拉取实时账目（密钥仅保存在本机浏览器）。</p>
+    <input type="password" id="cloudTokenInput" placeholder="粘贴 github_pat_... 同步密钥" autocomplete="off">
+    <div class="err" id="cloudLockErr"></div>
+    <button class="btn" style="width:100%; padding:10px; font-size:14px; font-weight:700;" onclick="unlockWithToken()">解锁并同步最新数据</button>
+  </div>
+</div>
+<div class="wrap">
+
+  <!-- Top Bar -->
+  <div class="topbar">
+    <div class="brand">
+      <span id="brandTitleSpan">T1 财务支出与现金流看板</span>
+      <span class="ed-hint">带虚线数字均可点击修改 · 自动同步</span>
+    </div>
+    <div class="badges">
+      <span id="snapBadges" style="display:flex; flex-wrap:wrap; gap:6px;"></span>
+      <button id="cloudSyncPill" class="btn ghost sm" onclick="onCloudPillClick()" title="点击立即从云端拉取最新，或配置云端同步密钥">☁️ 云端同步</button>
+      <button class="btn danger-ghost sm" onclick="resetToBaseline()" title="撤销所有手工修改，恢复为最近一次导出的文件数据">恢复导出基线</button>
+    </div>
+  </div>
+
+  <!-- HERO: Top Public Bank Balance + Merged Collections Summary -->
+  <div class="hero" id="heroSection"></div>
+
+  <!-- SECTION 1: Daily Collections vs Daily Pending Outgoings -->
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">1. 每日回款 vs 每日待付款比对表（点击任意数字可直接调）</h2>
+        <div class="card-desc">点任意日期的淘宝/抖店/小红书格可直接改回款，点待付款金额可改数，点「+」随手插一笔支出，全表余额实时重算并保存。</div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <select id="tblRange" onchange="saveAndRender()" style="font-size:12px;">
+          <option value="sched">聚焦已排期窗口（11/30 – 12/15 含发薪）</option>
+          <option value="dec">查看 12 月全月（11/30 – 12/31）</option>
+          <option value="all">跨月查看至 1/15 调薪发薪（11/30 – 01/20）</option>
+        </select>
+        <button class="btn ghost sm" onclick="copyBossBrief()">复制老板简报</button>
+      </div>
+    </div>
+
+    <div class="ctrl-bar">
+      <div class="ctrl-group">
+        <label>销量情景</label>
+        <select id="ctrlPreset" onchange="applyPreset()">
+          <option value="base">现实基准（近30天实测）</option>
+          <option value="cons">保守（50%基准）</option>
+          <option value="opt">乐观（140%基准）</option>
+          <option value="zero">纯已排期（0新增保底）</option>
+          <option value="custom">自定义微调</option>
+        </select>
+      </div>
+      <div class="ctrl-group">
+        <label>日毛发(单)</label>
+        <input type="number" id="ctrlGross" step="0.5" min="0" style="width:66px" onchange="onManualSalesEdit()">
+      </div>
+      <div class="ctrl-group">
+        <label>发货退货率(%)</label>
+        <input type="number" id="ctrlRefund" step="0.5" min="0" max="80" style="width:62px" onchange="onManualSalesEdit()">
+      </div>
+      <div class="ctrl-group">
+        <label>回款延迟</label>
+        <select id="ctrlDelay" onchange="saveAndRender()">
+          <option value="0">正常（0天）</option>
+          <option value="1">压测：延迟 1 天</option>
+          <option value="2">压测：延迟 2 天</option>
+          <option value="3">压测：延迟 3 天</option>
+        </select>
+      </div>
+      <div class="ctrl-group">
+        <label>日投流(元)</label>
+        <input type="number" id="ctrlAd" step="50" min="0" style="width:70px" onchange="saveAndRender()">
+      </div>
+      <div class="ctrl-group">
+        <label>快递(2.2kg·3kg档)</label>
+        <select id="ctrlExpressMode" onchange="saveAndRender()">
+          <option value="3.5">500单预充内：月结补差 ¥3.5/单</option>
+          <option value="6.5">续充全额：3kg档 ¥6.5/单</option>
+          <option value="4.5">若减重≤2kg：2kg档 ¥4.5/单</option>
+          <option value="0">暂不计快递流出</option>
+        </select>
+      </div>
+      <div id="channelStrip" style="width:100%; font-size:11.5px; color:var(--muted); padding-top:4px; border-top:1px dashed #e2e8f0;"></div>
+    </div>
+
+    <div id="verdictBox" class="verdict ok"></div>
+
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>日期</th>
+            <th class="r">淘宝(可点改)</th>
+            <th class="r">抖店(可点改)</th>
+            <th class="r">小红书(可点改)</th>
+            <th class="r">回款小计</th>
+            <th>当日待付款（可改/加）</th>
+            <th class="r">待付金额</th>
+            <th class="r">投流＋快递</th>
+            <th class="r">当日净额</th>
+            <th class="r">预计公户余额</th>
+          </tr>
+        </thead>
+        <tbody id="dailyCompareBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- SECTION 2: Visual Cash Curve -->
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">2. 现金流安全垫走势图（11/30 → 01/20）</h2>
+        <div class="card-desc">与上方可编辑数据实时联动；红线为当前安全垫，橙点为待付款日。</div>
+      </div>
+    </div>
+    <div class="chart-box">
+      <svg id="cashChart" class="chart" viewBox="0 0 1000 270"></svg>
+    </div>
+  </div>
+
+  <!-- SECTION 3: Pending Payments (with Long-Term Queue Tab) & Monthly Fixed Step-up -->
+  <div class="grid-2">
+    <div class="card" id="cardPayManager">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">3. 待付款管理 &amp; 长期待支出池</h2>
+          <div class="card-desc" id="payTabDesc">切换标签分别管理「带日期排期」与「无日期大额谈账期池」</div>
+        </div>
+        <div class="tabs">
+          <button class="tab-btn active" id="tabBtnSched" onclick="switchPayTab('sched')">已排期</button>
+          <button class="tab-btn" id="tabBtnLong" onclick="switchPayTab('long')">长期待支出池</button>
+        </div>
+      </div>
+
+      <!-- TAB 1: Scheduled Expenses -->
+      <div id="paneSched">
+        <table>
+          <thead><tr><th style="width:30px;">启</th><th>到期日</th><th>事项名称</th><th class="r">金额(点改)</th><th style="width:26px;"></th></tr></thead>
+          <tbody id="expTable"></tbody>
+        </table>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; padding-top:12px; border-top:1px dashed var(--line);">
+          <input type="date" id="newExpDate" value="2026-12-10">
+          <input type="text" id="newExpLabel" placeholder="新增带日期待付，如 物流月结" style="flex:1; min-width:130px;">
+          <input type="number" id="newExpAmt" placeholder="金额(元)" step="100" style="width:105px;">
+          <button class="btn sm" onclick="addExpense()">+ 加入排期</button>
+        </div>
+      </div>
+
+      <!-- TAB 2: Long-Term Unscheduled Queue with Auto Suggested Dates -->
+      <div id="paneLong" style="display:none;">
+        <div style="font-size:12px; color:var(--muted); margin-bottom:10px; background:#f8fafc; padding:8px 10px; border-radius:8px; border:1px solid var(--line);">
+          按当前销量情景（<b id="ltScenarioTxt"></b>）＋ 90天滚动窗口（含每月发薪/AI/客服），<b>按顺序累计排队</b>反推每笔最早安全付款日（确保付完后最低点 ≥ 安全垫）；点 <b>排入</b> 一键转入已排期试算。
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:28px;">排</th>
+              <th>项目名称(点改)</th>
+              <th class="r">金额(点改)</th>
+              <th>系统建议时间</th>
+              <th style="width:94px;">操作</th>
+            </tr>
+          </thead>
+          <tbody id="longTable"></tbody>
+        </table>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; padding-top:12px; border-top:1px dashed var(--line);">
+          <input type="text" id="newLtLabel" placeholder="新增长期待支出，如 下一批备货/注塑款" style="flex:1; min-width:160px;">
+          <input type="number" id="newLtAmt" placeholder="金额(可留0待定)" step="500" style="width:130px;">
+          <button class="btn sm" onclick="addLongTerm()">+ 加入池子</button>
+        </div>
+      </div>
+
+      <!-- Member Advances (Always Visible Compact Footer) -->
+      <div style="margin-top:18px; padding-top:14px; border-top:1px solid var(--line);">
+        <div style="font-size:13px; font-weight:700; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">
+          <span>成员垫付待补拨（薄荷负余额 · 点金额可调）</span>
+          <span class="pill warn" id="advTotalPill"></span>
+        </div>
+        <table>
+          <thead><tr><th>预算账户</th><th class="r">成员垫付额</th><th>快照日</th></tr></thead>
+          <tbody id="advTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Monthly Fixed Cost Step-up -->
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">4. 月度刚性支出跃升 &amp; 快递 2.2kg 成本分析</h2>
+          <div class="card-desc">点虚线数字可直接测算不同工资/投流/毛利下的月保本销量</div>
+        </div>
+      </div>
+      <div class="step-compare" id="stepCompareBox"></div>
+      <div class="tip-box">
+        <b>快递 2.2kg 财务结论（凤岗中通报价表）</b>：<br>
+        • T1 含包装 <b>2.2kg 落入 3kg 档</b>：主力 22 省市 <b>¥6.5/单</b>（东北/甘蒙宁青 ¥7.5、藏新 ¥45）。已预充 500 单（¥1,500，¥3/单），发 T1 时<b>每单月底需补 ¥3.5 超重差价</b>（500 单月结补约 ¥1,750–¥1,900）。<br>
+        • <b>降本抓手</b>：距离 2.0kg 仅差 <b>200g</b>！包装减重至 ≤2.0kg（或谈 2.2kg 一口价）可降至 <b>¥4.5/单</b>，每千单省 ¥2,000。<br>
+        • <b>防坑</b>：每月必核中通超重月结单（条款6：不回复默认同意乙方数据）；开票加 6% 先问外账是否划算。
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 4: Bohe & Supplier Invoices -->
+  <div class="grid-2-eq">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">5. 支出四象限（联动薄荷记账 CSV）</h2>
+          <div class="card-desc" id="boheDesc">自动剔除「转账」与「待定/计划/货值」虚拟账户</div>
+        </div>
+      </div>
+      <div id="boheContainer"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">6. 供应商待开发票缺口榜（点已开票额可直接核销）</h2>
+          <div class="card-desc">统一开普票、不加点；每周五放电子税务局发票表＋公户流水批量核对</div>
+        </div>
+        <input type="text" id="supSearch" placeholder="搜供应商..." style="width:130px" oninput="renderSuppliers()">
+      </div>
+      <div id="supList"></div>
+      <div style="margin-top:10px;">
+        <button class="btn ghost sm" onclick="toggleZeroSup()" id="btnZeroSup">展开已核销归零供应商</button>
+        <div id="zeroSupBox" style="display:none; margin-top:8px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SECTION 5: Finance Checklist -->
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">7. 财务支出把关 4 步自检卡</h2>
+        <div class="card-desc">付款审批前与每周五批量对账时对照勾选</div>
+      </div>
+      <button class="btn ghost sm" onclick="resetChecklist()">重置勾选</button>
+    </div>
+    <div class="grid-2-eq" id="checklistGrid"></div>
+  </div>
+
+</div>
+<div class="tooltip" id="tooltip"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+let BASELINE = null;
+const CLOUD_CFG = {"owner": "chenzhiyang2005-wq", "data_repo": "t1-finance-data", "shell_mode": true};
+const STORE_KEY = 't1_finance_board_v6_state';
+const TOKEN_KEY = 't1_finance_cloud_token_v1';
+const WK = ['周日','周一','周二','周三','周四','周五','周六'];
+let STATE = null;
+let lastSimSummary = null;
+let activePayTab = 'sched';
+let cloudSha = null;
+let cloudPushTimer = null;
+let cloudLastUpdatedAt = 0;
+
+function buildDefaultState() {
+  const s = BASELINE.t1_shipped;
+  const rb = BASELINE.realistic;
+  const pn = s.by_plat_net || {};
+  const subTxt = (unit) => `10/31起净发 ${s.net_units}台（淘${pn['淘宝']||0}/抖${pn['抖店']||0}/红${pn['小红书']||0}）× ¥${unit}｜总发${s.gross_units}台`;
+  return {
+    baseSnap: BASELINE.collections.snap_date + '|' + BASELINE.db.anchor.date + '|' + s.net_units + '|v7.0',
+    bankBalance: BASELINE.db.anchor.balance,
+    anchorDate: BASELINE.db.anchor.date,
+    safetyFloor: 10000,
+    preset: 'base',
+    dailyGross: rb.daily_gross,
+    refundRate: rb.refund_rate_1m,
+    delay: 0,
+    adDaily: 350,
+    expressUnit: 3.5,
+    tblRange: 'sched',
+    scheduled: JSON.parse(JSON.stringify(BASELINE.collections.scheduled)),
+    expenses: JSON.parse(JSON.stringify(BASELINE.db.expenses)),
+    longTerm: [
+      { id: 'lt_stock', label: '下批备货款（主物料）', amount: 65000, enabled: true, sub: '不含花都注塑与拓达组装' },
+      { id: 'lt_asm', label: '拓达组装费（10/31起按发货滚算）', amount: s.asm_amount, enabled: true, sub: subTxt(s.asm_unit_price.toFixed(2)) },
+      { id: 'lt_mold', label: '花都注塑款（10/31起按发货滚算）', amount: s.mold_amount, enabled: true, sub: subTxt(s.mold_unit_price.toFixed(2)) },
+    ],
+    advances: JSON.parse(JSON.stringify(BASELINE.db.advances)),
+    suppliers: JSON.parse(JSON.stringify(BASELINE.db.suppliers)),
+    monthly: {
+      decWage: 14000,
+      janWageBase: 19200,
+      janWageBuffer: 1800,
+      ai: 2000,
+      cs: 1370,
+      unitMargin: 275
+    }
+  };
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const expectedSnap = BASELINE.collections.snap_date + '|' + BASELINE.db.anchor.date + '|' + BASELINE.t1_shipped.net_units + '|v7.0';
+      if (parsed && parsed.baseSnap === expectedSnap) {
+        if (!parsed.longTerm) parsed.longTerm = buildDefaultState().longTerm;
+        return parsed;
+      }
+    }
+  } catch (e) {}
+  return buildDefaultState();
+}
+
+function saveState(skipCloud) {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(STATE)); } catch (e) {}
+  if (!skipCloud) scheduleCloudPush();
+}
+
+function resetToBaseline() {
+  if (!confirm('确定撤销所有页面手工修改，恢复到最近一次导出文件的原始数字吗？')) return;
+  localStorage.removeItem(STORE_KEY);
+  STATE = buildDefaultState();
+  syncControlsFromState();
+  renderAll();
+  showToast('已恢复导出基线数字');
+}
+
+function fmt(n) {
+  const neg = n < 0;
+  const s = Math.abs(n).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (neg ? '-¥' : '¥') + s;
+}
+function fmtPlain(n) {
+  return Number(n).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.style.display = 'block';
+  setTimeout(() => { el.style.display = 'none'; }, 2300);
+}
+function addDays(dateStr, n) {
+  const parts = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + n));
+  return dt.toISOString().slice(0, 10);
+}
+function getWk(dateStr) {
+  const parts = dateStr.split('-').map(Number);
+  return WK[new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])).getUTCDay()];
+}
+
+function startEdit(el, currentVal, type, onCommit) {
+  if (el.querySelector('input')) return;
+  const input = document.createElement('input');
+  input.className = 'ed-input';
+  input.type = type;
+  if (type === 'number') input.step = 'any';
+  input.value = currentVal;
+  const origHtml = el.innerHTML;
+  el.innerHTML = '';
+  el.appendChild(input);
+  input.focus();
+  if (type !== 'date') input.select();
+
+  let done = false;
+  function commit() {
+    if (done) return;
+    done = true;
+    const raw = input.value.trim();
+    if (type === 'number') {
+      const num = parseFloat(raw);
+      if (isNaN(num)) { el.innerHTML = origHtml; return; }
+      onCommit(Math.round(num * 100) / 100);
+    } else {
+      if (!raw) { el.innerHTML = origHtml; return; }
+      onCommit(raw);
+    }
+    saveState();
+    renderAll();
+  }
+  input.addEventListener('blur', commit);
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') input.blur();
+    if (e.key === 'Escape') { done = true; el.innerHTML = origHtml; }
+  });
+}
+
+function syncControlsFromState() {
+  document.getElementById('tblRange').value = STATE.tblRange;
+  document.getElementById('ctrlPreset').value = STATE.preset || 'base';
+  document.getElementById('ctrlGross').value = STATE.dailyGross;
+  document.getElementById('ctrlRefund').value = STATE.refundRate;
+  document.getElementById('ctrlDelay').value = String(STATE.delay);
+  document.getElementById('ctrlAd').value = STATE.adDaily;
+  document.getElementById('ctrlExpressMode').value = String(STATE.expressUnit);
+}
+
+function applyPreset() {
+  const p = document.getElementById('ctrlPreset').value;
+  const rb = BASELINE.realistic;
+  STATE.preset = p;
+  if (p === 'base') { STATE.dailyGross = rb.daily_gross; STATE.refundRate = rb.refund_rate_1m; }
+  else if (p === 'cons') { STATE.dailyGross = Math.round(rb.daily_gross * 0.5 * 10) / 10; STATE.refundRate = rb.refund_rate_1m; }
+  else if (p === 'opt') { STATE.dailyGross = Math.round(rb.daily_gross * 1.4 * 10) / 10; STATE.refundRate = rb.refund_rate_1m; }
+  else if (p === 'zero') { STATE.dailyGross = 0; }
+  syncControlsFromState();
+  saveState();
+  renderAll();
+}
+
+function onManualSalesEdit() {
+  STATE.preset = 'custom';
+  document.getElementById('ctrlPreset').value = 'custom';
+  saveAndRender();
+}
+
+function saveAndRender() {
+  STATE.tblRange = document.getElementById('tblRange').value;
+  STATE.dailyGross = Math.max(0, parseFloat(document.getElementById('ctrlGross').value) || 0);
+  STATE.refundRate = Math.min(80, Math.max(0, parseFloat(document.getElementById('ctrlRefund').value) || 0));
+  STATE.delay = parseInt(document.getElementById('ctrlDelay').value, 10) || 0;
+  STATE.adDaily = Math.max(0, parseFloat(document.getElementById('ctrlAd').value) || 0);
+  STATE.expressUnit = parseFloat(document.getElementById('ctrlExpressMode').value) || 0;
+  saveState();
+  renderAll();
+}
+
+function getNetDailyOrders() {
+  return Math.round(STATE.dailyGross * (1 - STATE.refundRate / 100) * 100) / 100;
+}
+
+function switchPayTab(tab) {
+  activePayTab = tab;
+  document.getElementById('tabBtnSched').className = 'tab-btn' + (tab === 'sched' ? ' active' : '');
+  document.getElementById('tabBtnLong').className = 'tab-btn' + (tab === 'long' ? ' active' : '');
+  document.getElementById('paneSched').style.display = tab === 'sched' ? 'block' : 'none';
+  document.getElementById('paneLong').style.display = tab === 'long' ? 'block' : 'none';
+}
+window.jumpToLongTab = () => {
+  switchPayTab('long');
+  document.getElementById('cardPayManager').scrollIntoView({ behavior: 'smooth', block: 'center' });
+};
+
+// Inline edit handlers
+window.editBank = el => startEdit(el, STATE.bankBalance, 'number', v => { STATE.bankBalance = v; });
+window.editFloor = el => startEdit(el, STATE.safetyFloor, 'number', v => { STATE.safetyFloor = Math.max(0, v); });
+window.editSchedCell = (el, dateStr, field) => {
+  let row = STATE.scheduled.find(r => r.date === dateStr);
+  const cur = row ? (row[field] || 0) : 0;
+  startEdit(el, cur, 'number', v => {
+    const val = Math.max(0, v);
+    if (!row) {
+      row = { date: dateStr, weekday: getWk(dateStr), taobao: 0, douyin: 0, red: 0, status: '预计' };
+      STATE.scheduled.push(row);
+      STATE.scheduled.sort((a,b) => a.date.localeCompare(b.date));
+    }
+    row[field] = val;
+  });
+};
+window.editExpField = (el, idx, field, type) => {
+  startEdit(el, STATE.expenses[idx][field], type, v => {
+    STATE.expenses[idx][field] = (type === 'number') ? Math.max(0, v) : v;
+  });
+};
+window.toggleExp = (idx, checked) => { STATE.expenses[idx].enabled = checked; saveState(); renderAll(); };
+window.deleteExp = idx => { STATE.expenses.splice(idx, 1); saveState(); renderAll(); };
+window.quickAddDayExp = dateStr => {
+  const label = prompt(`在 ${dateStr} 新增一笔待付款，请输入事由：`, '临时支出');
+  if (!label) return;
+  const amtStr = prompt(`请输入「${label}」的金额（元）：`, '1000');
+  const amt = parseFloat(amtStr);
+  if (isNaN(amt) || amt <= 0) { showToast('金额无效'); return; }
+  STATE.expenses.push({ id: 'custom_' + Date.now(), date: dateStr, label: label.trim(), amount: amt, kind: 'custom', conditional: false, enabled: true });
+  STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
+  saveState(); renderAll(); showToast('已加入当日待付款');
+};
+window.addExpense = () => {
+  const dt = document.getElementById('newExpDate').value;
+  const label = (document.getElementById('newExpLabel').value || '').trim();
+  const amt = parseFloat(document.getElementById('newExpAmt').value);
+  if (!dt || !label || isNaN(amt) || amt <= 0) { showToast('请填写完整的日期、事由和正数金额'); return; }
+  STATE.expenses.push({ id: 'custom_' + Date.now(), date: dt, label, amount: amt, kind: 'custom', conditional: false, enabled: true });
+  STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
+  document.getElementById('newExpLabel').value = '';
+  document.getElementById('newExpAmt').value = '';
+  saveState(); renderAll(); showToast('已新增待付款并同步至全表');
+};
+
+// Long-term pool handlers
+window.editLtField = (el, idx, field, type) => {
+  startEdit(el, STATE.longTerm[idx][field], type, v => {
+    STATE.longTerm[idx][field] = (type === 'number') ? Math.max(0, v) : v;
+  });
+};
+window.toggleLt = (idx, checked) => { STATE.longTerm[idx].enabled = checked; saveState(); renderAll(); };
+window.moveLt = (idx, dir) => {
+  const ni = idx + dir;
+  if (ni < 0 || ni >= STATE.longTerm.length) return;
+  const tmp = STATE.longTerm[idx];
+  STATE.longTerm[idx] = STATE.longTerm[ni];
+  STATE.longTerm[ni] = tmp;
+  saveState(); renderAll();
+};
+window.deleteLt = idx => { STATE.longTerm.splice(idx, 1); saveState(); renderAll(); };
+window.addLongTerm = () => {
+  const label = (document.getElementById('newLtLabel').value || '').trim();
+  const rawAmt = document.getElementById('newLtAmt').value.trim();
+  const amt = rawAmt === '' ? 0 : Math.max(0, parseFloat(rawAmt) || 0);
+  if (!label) { showToast('请输入项目名称'); return; }
+  STATE.longTerm.push({ id: 'lt_' + Date.now(), label, amount: amt, enabled: true });
+  document.getElementById('newLtLabel').value = '';
+  document.getElementById('newLtAmt').value = '';
+  saveState(); renderAll(); showToast('已加入长期待支出池');
+};
+window.promoteLtToSched = (idx, suggestedDate) => {
+  const item = STATE.longTerm[idx];
+  if (!item || item.amount <= 0) { showToast('请先点击填好具体金额，再排入具体日期'); return; }
+  const dt = prompt(`将「${item.label}（${fmt(item.amount)}）」排入哪一天？（YYYY-MM-DD）`, suggestedDate || '2026-12-20');
+  if (!dt || !/^\d{4}-\d{2}-\d{2}$/.test(dt.trim())) { showToast('日期格式应为 YYYY-MM-DD'); return; }
+  STATE.expenses.push({ id: 'from_lt_' + Date.now(), date: dt.trim(), label: item.label, amount: item.amount, kind: 'custom', conditional: false, enabled: true });
+  STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
+  STATE.longTerm.splice(idx, 1);
+  saveState();
+  switchPayTab('sched');
+  renderAll();
+  showToast(`已排入 ${dt.trim()}，每日比对表与走势图已联动`);
+};
+
+window.editAdv = (el, idx) => startEdit(el, STATE.advances[idx].amount, 'number', v => { STATE.advances[idx].amount = Math.max(0, v); });
+window.editSupInv = (el, idx) => startEdit(el, STATE.suppliers[idx].invoiced, 'number', v => { STATE.suppliers[idx].invoiced = Math.max(0, v); });
+window.editMonthly = (el, field) => startEdit(el, STATE.monthly[field], 'number', v => { STATE.monthly[field] = Math.max(0, v); });
+
+function renderHero() {
+  const badges = [
+    `回款基线：<b>${BASELINE.collections.snap_date}</b>`,
+    BASELINE.bohe.loaded ? `薄荷：<b>${BASELINE.bohe.snap_time}</b>` : `薄荷：<b>待周五放入</b>`,
+    BASELINE.ext.invoice_time ? `发票对账：<b>${BASELINE.ext.invoice_time}</b>` : `发票：<b>DB基线（待周五导）</b>`
+  ];
+  document.getElementById('snapBadges').innerHTML = badges.map((b, i) =>
+    `<span class="badge ${(i>=1 && b.includes('待周五')) ? 'warn' : ''}">${b}</span>`
+  ).join('');
+
+  const bal = STATE.bankBalance;
+  const floor = STATE.safetyFloor;
+  const cushion = bal - floor;
+
+  const futTb = STATE.scheduled.reduce((s,r)=>s+(r.taobao||0), 0);
+  const futDy = STATE.scheduled.reduce((s,r)=>s+(r.douyin||0), 0);
+  const futRed = STATE.scheduled.reduce((s,r)=>s+(r.red||0), 0);
+  const futTot = futTb + futDy + futRed;
+
+  const activeExps = STATE.expenses.filter(e => e.enabled);
+  const decExps = activeExps.filter(e => e.date >= '2026-12-01' && e.date <= '2026-12-31').reduce((s,e)=>s+e.amount, 0);
+  const gapSups = STATE.suppliers.filter(s => (s.net_paid - s.invoiced) > 0.01);
+  const gapTot = gapSups.reduce((s,x)=>s+(x.net_paid - x.invoiced), 0);
+
+  const ltEnabled = STATE.longTerm.filter(x => x.enabled);
+  const ltTot = ltEnabled.reduce((s,x)=>s+(x.amount||0), 0);
+  const ltTbd = ltEnabled.filter(x => (x.amount||0) <= 0).length;
+
+  const dates = STATE.scheduled.map(r => r.date);
+  const spanStr = dates.length ? `${dates[0].slice(5)} ～ ${dates[dates.length-1].slice(5)}` : '—';
+
+  document.getElementById('heroSection').innerHTML = `
+    <div class="hero-bank">
+      <div>
+        <div class="lbl">
+          <span>微众银行公户余额（点击数字直接修改）</span>
+          <span class="hero-pill ${cushion>=0?'':'danger'}">${cushion >= 0 ? '高于安全线' : '已跌破安全线'}</span>
+        </div>
+        <div class="big num"><span class="ed" onclick="editBank(this)" title="点击直接调整公户余额">${fmt(bal)}</span></div>
+        <div style="font-size:12.5px; color:rgba(255,255,255,.8);">
+          安全垫红线 <span class="ed num" onclick="editFloor(this)" title="点击修改安全垫红线">${fmt(floor)}</span>
+          ｜ 当前可动用余量 <b class="num" style="color:#fff;">${fmt(cushion)}</b>
+        </div>
+      </div>
+      <div class="meta">
+        <span>12月已排期：<b class="num">${fmt(decExps)}</b></span>
+        <span class="meta-link" onclick="jumpToLongTab()" title="点击切换到长期待支出池查看建议付款日">长期待支出池：<b class="num">${fmt(ltTot)}</b>（${ltEnabled.length}项${ltTbd?`，含${ltTbd}项待定`:''}）</span>
+        <span>待开发票：<b class="num">${fmt(gapTot)}</b></span>
+      </div>
+    </div>
+
+    <div class="hero-summary">
+      <div>
+        <div class="sum-top">
+          <div>
+            <h2>合并回款表 · 未来已排期汇总（${spanStr}）</h2>
+            <div style="font-size:12px; color:var(--muted);">基线：${BASELINE.collections.file}（修改下表任意回款格，此处自动重算）</div>
+          </div>
+          <div class="tot num">+${fmt(futTot)}</div>
+        </div>
+        <div class="plat-grid">
+          <div class="plat-card">
+            <div class="p-name"><span>淘宝（支付宝＋微信）</span><span>${futTot>0?(futTb/futTot*100).toFixed(1):'0.0'}%</span></div>
+            <div class="p-val num">${fmt(futTb)}</div>
+            <div class="p-sub">点下表淘宝列可逐日调整</div>
+          </div>
+          <div class="plat-card">
+            <div class="p-name"><span>抖店（明确＋估算）</span><span>${futTot>0?(futDy/futTot*100).toFixed(1):'0.0'}%</span></div>
+            <div class="p-val num">${fmt(futDy)}</div>
+            <div class="p-sub">点下表抖店列可逐日调整</div>
+          </div>
+          <div class="plat-card">
+            <div class="p-name"><span>小红书（净动账）</span><span>${futTot>0?(futRed/futTot*100).toFixed(1):'0.0'}%</span></div>
+            <div class="p-val num">${fmt(futRed)}</div>
+            <div class="p-sub">点下表小红书列可逐日调整</div>
+          </div>
+        </div>
+      </div>
+      <div class="sum-foot">
+        <span>未排期池提醒：淘宝待发货36笔 ¥5,890 / 售后12笔 ¥4,369 / 超期3笔 ¥1,482 ｜ 抖店待发货4笔 ¥1,867.70 / 售后4笔 ¥1,873.40</span>
+      </div>
+    </div>
+  `;
+}
+
+function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false) {
+  const delay = STATE.delay;
+  const dailyGross = STATE.dailyGross;
+  const netDaily = dailyGross * (1 - STATE.refundRate / 100);
+  const adDaily = STATE.adDaily;
+  const expressUnit = STATE.expressUnit;
+  const startDate = STATE.anchorDate;
+  const channels = BASELINE.realistic.channels;
+
+  const schedMap = {};
+  for (const row of STATE.scheduled) {
+    const nd = addDays(row.date, delay);
+    if (nd >= startDate && nd <= horizonEnd) {
+      if (!schedMap[nd]) schedMap[nd] = { tb: 0, dy: 0, red: 0, tot: 0 };
+      schedMap[nd].tb += (row.taobao || 0);
+      schedMap[nd].dy += (row.douyin || 0);
+      schedMap[nd].red += (row.red || 0);
+      schedMap[nd].tot += (row.taobao || 0) + (row.douyin || 0) + (row.red || 0);
+    }
+  }
+
+  const expMap = {};
+  const expItems = {};
+  STATE.expenses.forEach((e, idx) => {
+    if (!e.enabled) return;
+    if (e.date < startDate || e.date > horizonEnd) return;
+    expMap[e.date] = (expMap[e.date] || 0) + e.amount;
+    expItems[e.date] = expItems[e.date] || [];
+    expItems[e.date].push({ idx, label: e.label, amt: e.amount, isCustom: e.kind === 'custom' });
+  });
+
+  if (includeRecurringFeb) {
+    const m = STATE.monthly;
+    const recur = [
+      ['2027-01-25', m.cs],
+      ['2027-02-01', m.ai],
+      ['2027-02-15', m.janWageBase + m.janWageBuffer],
+      ['2027-02-25', m.cs],
+    ];
+    for (const [dt, amt] of recur) {
+      if (dt > '2027-01-20' && dt <= horizonEnd && !expMap[dt]) {
+        expMap[dt] = (expMap[dt] || 0) + amt;
+      }
+    }
+  }
+
+  let bal = STATE.bankBalance;
+  let balSchedOnly = STATE.bankBalance;
+  const pts = [];
+  let cur = startDate, idx = 0;
+
+  while (cur <= horizonEnd) {
+    const sm = schedMap[cur] || { tb: 0, dy: 0, red: 0, tot: 0 };
+    // Platform-specific settlement lags for new shipments starting day 1 (anchor + 1):
+    // Douyin 10d, Taobao-Alipay 10d, Xiaohongshu 14d, Taobao-WeChat 17d (+ user delay stress)
+    let newTb = 0, newDy = 0, newRed = 0;
+    if (netDaily > 0) {
+      for (const ch of channels) {
+        if (idx >= (1 + ch.lag + delay)) {
+          const amt = netDaily * ch.weight * ch.net;
+          if (ch.name === '抖店') newDy += amt;
+          else if (ch.name === '小红书') newRed += amt;
+          else newTb += amt;
+        }
+      }
+    }
+    const newSalesIn = Math.round((newTb + newDy + newRed) * 100) / 100;
+    const adOut = (idx >= 1) ? adDaily : 0;
+    // Express fee applies to GROSS shipped units (returned items still cost outbound shipping)
+    const expOut = (expressUnit > 0 && idx >= 1 && dailyGross > 0) ? Math.round(dailyGross * expressUnit * 100) / 100 : 0;
+    const fixOut = expMap[cur] || 0;
+    const totalIn = sm.tot + newSalesIn;
+    const netDay = totalIn - fixOut - adOut - expOut;
+
+    bal = Math.round((bal + netDay) * 100) / 100;
+    balSchedOnly = Math.round((balSchedOnly + sm.tot - adOut - fixOut) * 100) / 100;
+
+    pts.push({
+      date: cur, wk: getWk(cur), idx,
+      tbIn: sm.tb, dyIn: sm.dy, redIn: sm.red, schedIn: sm.tot,
+      newTb, newDy, newRed, newSalesIn, totalIn,
+      fixOut, items: expItems[cur] || [],
+      adOut, expOut, opsOut: adOut + expOut,
+      netDay, bal, balSchedOnly,
+      isEvening: (cur === startDate && delay === 0 && sm.tot > 0),
+    });
+    cur = addDays(cur, 1);
+    idx++;
+  }
+  return pts;
+}
+
+// Cumulative Queue Safe Payment Date Recommender (90-day scan through 2027-02-28)
+function computeLongTermSuggestions() {
+  const pts = computeCurve('2027-02-28', true);
+  // Running balance array that gets decremented as earlier queued items claim cash
+  const runBal = pts.map(p => p.bal);
+  const floor = STATE.safetyFloor;
+  let earliestIdx = 1; // start searching from tomorrow (anchor + 1)
+
+  return STATE.longTerm.map(item => {
+    if (!item.enabled) return { status: 'off', text: '未参与排队' };
+    const amt = item.amount || 0;
+    if (amt <= 0) return { status: 'tbd', text: '填金额后自动算日期' };
+
+    // Suffix minimum of runBal: suffixMin[i] = min(runBal[i .. end])
+    const n = runBal.length;
+    const suffixMin = new Array(n);
+    suffixMin[n - 1] = runBal[n - 1];
+    for (let i = n - 2; i >= 0; i--) {
+      suffixMin[i] = Math.min(runBal[i], suffixMin[i + 1]);
+    }
+
+    // Find earliest day t >= earliestIdx where suffixMin[t] - amt >= floor
+    let found = -1;
+    for (let t = earliestIdx; t < n; t++) {
+      if (suffixMin[t] - amt >= floor) {
+        found = t;
+        break;
+      }
+    }
+
+    if (found !== -1) {
+      const sugDate = pts[found].date;
+      // Reserve cash for this item from day `found` onward so next item queues behind it
+      for (let k = found; k < n; k++) runBal[k] = Math.round((runBal[k] - amt) * 100) / 100;
+      earliestIdx = found;
+      return { status: 'ok', date: sugDate, text: `建议 ≥ ${sugDate.slice(5)} 付` };
+    } else {
+      // Calculate max safe lump sum available within the 90-day horizon
+      let maxSafe = 0, bestDay = pts[n - 1].date;
+      for (let t = earliestIdx; t < n; t++) {
+        const avail = Math.floor((suffixMin[t] - floor) / 100) * 100;
+        if (avail > maxSafe) { maxSafe = avail; bestDay = pts[t].date; }
+      }
+      const hint = maxSafe >= 5000
+        ? `建议分期（${bestDay.slice(5)}起可先付约 ¥${(maxSafe/10000).toFixed(1)}万）`
+        : (STATE.dailyGross === 0 ? '纯排期不足，请切销量情景测算' : '90天内需谈更长账期/分期');
+      return { status: 'split', date: bestDay, maxSafe, text: hint };
+    }
+  });
+}
+
+function renderSimAndTable() {
+  const pts = computeCurve('2027-01-20', false);
+  let minPt = pts[0];
+  let pt1215 = pts.find(p => p.date === '2026-12-15');
+  let pt0115 = pts.find(p => p.date === '2027-01-15');
+  for (const p of pts) if (p.bal < minPt.bal) minPt = p;
+
+  const vBox = document.getElementById('verdictBox');
+  let statusCls = 'ok', statusTxt = '安全通过';
+  if (minPt.bal < 0) { statusCls = 'danger'; statusTxt = '出现资金缺口（禁止直接支付）'; }
+  else if (minPt.bal < STATE.safetyFloor) { statusCls = 'warn'; statusTxt = `跌破 ${fmt(STATE.safetyFloor)} 安全垫（谨慎）`; }
+
+  const rb = BASELINE.realistic;
+  const netD = getNetDailyOrders();
+  const chTxt = rb.channels.map(c => `${c.name} ${(c.weight*100).toFixed(1)}%(${c.lag}天·¥${Math.round(c.net)})`).join(' ｜ ');
+  document.getElementById('channelStrip').innerHTML =
+    `分渠道实测账期与权重：<b>${chTxt}</b> → 当前日均有效净单 <b>${netD} 单</b>（快递按毛发 ${STATE.dailyGross} 单计；1个月成熟发货退货率 ${rb.refund_rate_1m}% / 2个月 ${rb.refund_rate_2m}%）`;
+
+  vBox.className = 'verdict ' + statusCls;
+  vBox.innerHTML = `
+    <div>
+      <b>${statusTxt}</b> ｜ 区间最低点：<b class="num">${fmt(minPt.bal)}</b>（${minPt.date}）
+      ｜ 12/15 发11月工资后：<b class="num">${pt1215 ? fmt(pt1215.bal) : '—'}</b>
+      ｜ 1/15 发调薪工资后：<b class="num">${pt0115 ? fmt(pt0115.bal) : '—'}</b>
+    </div>
+    <div style="font-size:12px;">
+      延迟${STATE.delay}天 · 毛发${STATE.dailyGross}单(净${netD}单)/天 · 投流¥${STATE.adDaily}/天 · 快递¥${STATE.expressUnit}/单
+    </div>
+  `;
+  lastSimSummary = { minPt, pt1215, pt0115, statusTxt };
+
+  let slice = pts;
+  if (STATE.tblRange === 'sched') slice = pts.filter(p => p.date <= '2026-12-15');
+  else if (STATE.tblRange === 'dec') slice = pts.filter(p => p.date <= '2026-12-31');
+
+  let sTb=0, sDy=0, sRed=0, sIn=0, sFix=0, sOps=0;
+  const canEditSched = (STATE.delay === 0);
+  const rowsHtml = slice.map(p => {
+    sTb += p.tbIn; sDy += p.dyIn; sRed += p.redIn; sIn += p.totalIn; sFix += p.fixOut; sOps += p.opsOut;
+    const rowCls = p.bal < STATE.safetyFloor ? 'row-danger' : (p.fixOut > 0 ? 'row-pay' : '');
+    const payChips = p.items.map(it =>
+      `<span class="pay-chip ${it.isCustom?'custom':''}">
+        <span class="ed" onclick="editExpField(this, ${it.idx}, 'label', 'text')" title="点击改名称">${it.label}</span>
+        <span class="ed num" onclick="editExpField(this, ${it.idx}, 'amount', 'number')" title="点击改金额">${fmt(it.amt)}</span>
+        <button class="del-x" onclick="toggleExp(${it.idx}, false)" title="暂时关闭这笔待付">×</button>
+      </span>`
+    ).join('') + `<button class="mini-add" onclick="quickAddDayExp('${p.date}')" title="在这天加一笔待付款">+</button>`;
+
+    const dtLabel = p.isEvening ? `${p.date.slice(5)} <span style="color:var(--muted);font-size:11px;">(晚间待到)</span>` : `${p.date.slice(5)} <span style="color:var(--muted);font-size:11px;">${p.wk}</span>`;
+    const inSub = p.newSalesIn > 0 ? `<div style="font-size:10.5px;color:var(--muted);">新单+${fmtPlain(p.newSalesIn)}</div>` : '';
+    const netCls = p.netDay >= 0 ? 'c-in' : 'c-out';
+    const balStyle = p.bal < STATE.safetyFloor ? 'color:var(--danger);font-weight:700;' : 'font-weight:700;';
+
+    const cellHtml = (val, field) => {
+      const txt = val > 0 ? fmtPlain(val) : '0';
+      if (!canEditSched) return `<span class="${val>0?'':'c-zero'}">${txt}</span>`;
+      return `<span class="ed ${val>0?'':'c-zero'}" onclick="editSchedCell(this,'${p.date}','${field}')" title="点击修改当日回款">${txt}</span>`;
+    };
+
+    return `<tr class="${rowCls}">
+      <td class="num" style="white-space:nowrap;">${dtLabel}</td>
+      <td class="r num">${cellHtml(p.tbIn, 'taobao')}</td>
+      <td class="r num">${cellHtml(p.dyIn, 'douyin')}</td>
+      <td class="r num">${cellHtml(p.redIn, 'red')}</td>
+      <td class="r num ${p.totalIn>0?'c-in':'c-zero'}">${p.totalIn>0 ? '+'+fmtPlain(p.totalIn) : '0'}${inSub}</td>
+      <td>${payChips}</td>
+      <td class="r num ${p.fixOut>0?'c-out':'c-zero'}">${p.fixOut>0 ? '-'+fmtPlain(p.fixOut) : '—'}</td>
+      <td class="r num ${p.opsOut>0?'':'c-zero'}">${p.opsOut>0 ? '-'+fmtPlain(p.opsOut) : '—'}</td>
+      <td class="r num ${netCls}">${p.netDay>=0 ? '+' : '-'}${fmtPlain(Math.abs(p.netDay))}</td>
+      <td class="r num" style="${balStyle}">${fmt(p.bal)}</td>
+    </tr>`;
+  }).join('');
+
+  const lastBal = slice.length ? slice[slice.length-1].bal : STATE.bankBalance;
+  const netTot = sIn - sFix - sOps;
+  const totRow = `<tr class="row-tot">
+    <td>区间合计</td>
+    <td class="r num">${fmtPlain(sTb)}</td>
+    <td class="r num">${fmtPlain(sDy)}</td>
+    <td class="r num">${fmtPlain(sRed)}</td>
+    <td class="r num c-in">+${fmtPlain(sIn)}</td>
+    <td style="font-weight:500; color:var(--muted);">期初公户 ${fmt(STATE.bankBalance)}${canEditSched?'':'（延迟模式请切回0天再改回款）'}</td>
+    <td class="r num c-out">-${fmtPlain(sFix)}</td>
+    <td class="r num">-${fmtPlain(sOps)}</td>
+    <td class="r num ${netTot>=0?'c-in':'c-out'}">${netTot>=0?'+':'-'}${fmtPlain(Math.abs(netTot))}</td>
+    <td class="r num">${fmt(lastBal)}</td>
+  </tr>`;
+  document.getElementById('dailyCompareBody').innerHTML = rowsHtml + totRow;
+  drawSVG(pts);
+}
+
+function drawSVG(pts) {
+  const svg = document.getElementById('cashChart');
+  const W = 1000, H = 270, padL = 68, padR = 24, padT = 22, padB = 34;
+  const cw = W - padL - padR, ch = H - padT - padB;
+  const vals = pts.flatMap(p => [p.bal, p.balSchedOnly, STATE.safetyFloor, 0]);
+  let minV = Math.min(...vals), maxV = Math.max(...vals);
+  const span = Math.max(10000, maxV - minV);
+  minV = Math.floor((minV - span * 0.08) / 5000) * 5000;
+  maxV = Math.ceil((maxV + span * 0.08) / 5000) * 5000;
+
+  const X = i => padL + (i / (pts.length - 1)) * cw;
+  const Y = v => padT + (1 - (v - minV) / (maxV - minV)) * ch;
+
+  let out = '';
+  for (let i = 0; i <= 5; i++) {
+    const v = minV + (i / 5) * (maxV - minV);
+    const y = Y(v);
+    out += `<line x1="${padL}" y1="${y}" x2="${W-padR}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>`;
+    out += `<text x="${padL-8}" y="${y+4}" text-anchor="end" font-size="11" fill="#64748b">¥${Math.round(v/1000)}k</text>`;
+  }
+
+  const ySafe = Y(STATE.safetyFloor);
+  out += `<line x1="${padL}" y1="${ySafe}" x2="${W-padR}" y2="${ySafe}" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="6,4"/>`;
+  out += `<text x="${W-padR-4}" y="${ySafe-5}" text-anchor="end" font-size="11" font-weight="600" fill="#dc2626">安全垫红线 ${fmt(STATE.safetyFloor)}</text>`;
+
+  const pathSched = pts.map((p, i) => `${i===0?'M':'L'}${X(i).toFixed(1)},${Y(p.balSchedOnly).toFixed(1)}`).join(' ');
+  out += `<path d="${pathSched}" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4,4"/>`;
+
+  const pathMain = pts.map((p, i) => `${i===0?'M':'L'}${X(i).toFixed(1)},${Y(p.bal).toFixed(1)}`).join(' ');
+  out += `<path d="${pathMain}" fill="none" stroke="#1e3a8a" stroke-width="2.6"/>`;
+
+  let minIdx = 0;
+  pts.forEach((p, i) => { if (p.bal < pts[minIdx].bal) minIdx = i; });
+  pts.forEach((p, i) => {
+    if (i % 7 === 0 || i === pts.length - 1) {
+      out += `<text x="${X(i)}" y="${H-10}" text-anchor="middle" font-size="11" fill="#64748b">${p.date.slice(5)}</text>`;
+    }
+    if (p.fixOut > 0) {
+      out += `<circle cx="${X(i)}" cy="${Y(p.bal)}" r="4" fill="#d97706" stroke="#fff" stroke-width="1.5"/>`;
+    }
+  });
+
+  const mp = pts[minIdx];
+  out += `<circle cx="${X(minIdx)}" cy="${Y(mp.bal)}" r="5.5" fill="${mp.bal < STATE.safetyFloor ? '#dc2626' : '#059669'}" stroke="#fff" stroke-width="2"/>`;
+  out += `<text x="${Math.min(W-120, Math.max(padL+50, X(minIdx)))}" y="${Math.max(padT+14, Y(mp.bal)-10)}" text-anchor="middle" font-size="11" font-weight="700" fill="${mp.bal < STATE.safetyFloor ? '#dc2626' : '#059669'}">最低 ${fmt(mp.bal)}</text>`;
+
+  out += `<g font-size="11" fill="#475569">
+    <line x1="${padL+8}" y1="12" x2="${padL+28}" y2="12" stroke="#1e3a8a" stroke-width="2.6"/><text x="${padL+33}" y="16">当前情景曲线</text>
+    <line x1="${padL+125}" y1="12" x2="${padL+145}" y2="12" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4,4"/><text x="${padL+150}" y="16">纯已排期下限</text>
+    <circle cx="${padL+245}" cy="12" r="4" fill="#d97706"/><text x="${padL+254}" y="16">待付款日</text>
+  </g>`;
+
+  const stepW = cw / Math.max(1, pts.length - 1);
+  pts.forEach((p, i) => {
+    out += `<rect x="${(X(i)-stepW/2).toFixed(1)}" y="${padT}" width="${stepW.toFixed(1)}" height="${ch}" fill="transparent" data-idx="${i}" class="hit"/>`;
+  });
+  svg.innerHTML = out;
+
+  const tip = document.getElementById('tooltip');
+  svg.querySelectorAll('.hit').forEach(el => {
+    el.addEventListener('mousemove', ev => {
+      const p = pts[parseInt(el.dataset.idx, 10)];
+      tip.style.display = 'block';
+      tip.style.left = Math.min(window.innerWidth - 290, ev.clientX + 14) + 'px';
+      tip.style.top = Math.min(window.innerHeight - 190, ev.clientY - 10) + 'px';
+      const itemTxt = p.items.map(it => `${it.label} -${fmt(it.amt)}`).join('<br>');
+      tip.innerHTML = `
+        <div style="font-weight:700; margin-bottom:4px;">${p.date} (${p.wk})</div>
+        <div>预计公户余额：<b>${fmt(p.bal)}</b></div>
+        <div style="margin-top:4px; border-top:1px solid #334155; padding-top:4px;">
+          已排期回款：+${fmt(p.schedIn)}<br>
+          ${p.newSalesIn>0 ? '新增销量回款：+'+fmt(p.newSalesIn)+'<br>' : ''}
+          投流＋快递：-${fmt(p.opsOut)}
+          ${itemTxt ? '<br><span style="color:#fbbf24">' + itemTxt + '</span>' : ''}
+        </div>`;
+    });
+    el.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+  });
+}
+
+function renderExpensesAndLongTerm() {
+  // Update tab counts
+  const schedCnt = STATE.expenses.filter(e => e.enabled).length;
+  const ltCnt = STATE.longTerm.filter(x => x.enabled).length;
+  document.getElementById('tabBtnSched').textContent = `已排期 (${schedCnt})`;
+  document.getElementById('tabBtnLong').textContent = `长期待支出池 (${ltCnt})`;
+
+  // Tab 1: Scheduled
+  document.getElementById('expTable').innerHTML = STATE.expenses.map((e, idx) => `
+    <tr style="${e.enabled?'':'opacity:.45;'}">
+      <td><input type="checkbox" ${e.enabled?'checked':''} onchange="toggleExp(${idx}, this.checked)"></td>
+      <td class="num"><span class="ed" onclick="editExpField(this, ${idx}, 'date', 'date')" title="点击修改日期">${e.date}</span></td>
+      <td><span class="ed" onclick="editExpField(this, ${idx}, 'label', 'text')" title="点击修改名称">${e.label}</span></td>
+      <td class="r num"><b><span class="ed" onclick="editExpField(this, ${idx}, 'amount', 'number')" title="点击修改金额">${fmt(e.amount)}</span></b></td>
+      <td><button class="del-x" onclick="deleteExp(${idx})" title="删除">×</button></td>
+    </tr>
+  `).join('');
+
+  // Tab 2: Long-term queue
+  document.getElementById('ltScenarioTxt').textContent = `毛发${STATE.dailyGross}单(净${getNetDailyOrders()}单)/天 · 延迟${STATE.delay}天`;
+  const sugs = computeLongTermSuggestions();
+  document.getElementById('longTable').innerHTML = STATE.longTerm.map((item, idx) => {
+    const sg = sugs[idx];
+    const pillCls = sg.status === 'ok' ? 'ok' : (sg.status === 'split' ? 'warn' : 'gray');
+    const amtTxt = item.amount > 0 ? fmt(item.amount) : '待定(点填)';
+    return `<tr style="${item.enabled?'':'opacity:.45;'}">
+      <td><input type="checkbox" ${item.enabled?'checked':''} onchange="toggleLt(${idx}, this.checked)"></td>
+      <td>
+        <div><span class="ed" onclick="editLtField(this, ${idx}, 'label', 'text')" title="点击修改项目名称">${item.label}</span></div>
+        ${item.sub ? `<div style="font-size:11px; color:var(--muted); margin-top:2px;">${item.sub}</div>` : ''}
+      </td>
+      <td class="r num"><b><span class="ed ${item.amount>0?'':'c-zero'}" onclick="editLtField(this, ${idx}, 'amount', 'number')" title="点击修改金额">${amtTxt}</span></b></td>
+      <td><span class="pill ${pillCls}">${sg.text}</span></td>
+      <td style="white-space:nowrap;">
+        <button class="ord-btn" onclick="moveLt(${idx},-1)" title="提高优先级">↑</button>
+        <button class="ord-btn" onclick="moveLt(${idx},1)" title="降低优先级">↓</button>
+        <button class="btn ghost xs" onclick="promoteLtToSched(${idx}, '${sg.date||''}')" title="按建议日期一键转入已排期">排入</button>
+        <button class="del-x" onclick="deleteLt(${idx})" title="删除">×</button>
+      </td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="5" style="color:var(--muted);">池子为空，可在下方新增长期待支出</td></tr>';
+
+  // Advances
+  const advTot = STATE.advances.reduce((s,a)=>s+a.amount, 0);
+  document.getElementById('advTotalPill').textContent = `合计垫付 ${fmt(advTot)}`;
+  document.getElementById('advTable').innerHTML = STATE.advances.length ? STATE.advances.map((a, idx) => `
+    <tr>
+      <td>${a.name}</td>
+      <td class="r num" style="color:var(--danger); font-weight:700;">
+        <span class="ed" onclick="editAdv(this, ${idx})" title="点击修改垫付金额">${fmt(a.amount)}</span>
+      </td>
+      <td class="num" style="color:var(--muted);">${a.date}</td>
+    </tr>
+  `).join('') : '<tr><td colspan="3" style="color:var(--muted);">当前无成员垫付项</td></tr>';
+}
+
+function renderMonthlyStep() {
+  const m = STATE.monthly;
+  const adMonth = STATE.adDaily * 30;
+  const decFix = m.decWage + m.ai + m.cs;
+  const decTot = decFix + adMonth;
+  const janFixBase = m.janWageBase + m.ai + m.cs;
+  const janFixMax = janFixBase + m.janWageBuffer;
+  const janTotMax = janFixMax + adMonth;
+  const u = Math.max(1, m.unitMargin);
+
+  document.getElementById('stepCompareBox').innerHTML = `
+    <div class="step-box">
+      <h4>2026 年 12 月（现行口径）</h4>
+      <div class="row-kv"><span>12/15 工资</span><span class="ed num" onclick="editMonthly(this,'decWage')">${fmt(m.decWage)}</span></div>
+      <div class="row-kv"><span>AI 预算（每月1号）</span><span class="ed num" onclick="editMonthly(this,'ai')">${fmt(m.ai)}</span></div>
+      <div class="row-kv"><span>小蚁客服（每月25号）</span><span class="ed num" onclick="editMonthly(this,'cs')">${fmt(m.cs)}</span></div>
+      <div class="row-kv tot"><span>固定刚性底线</span><span class="num">${fmt(decFix)}</span></div>
+      <div class="row-kv" style="margin-top:4px;"><span>日常投流（¥${STATE.adDaily}×30）</span><span class="num">${fmt(adMonth)}</span></div>
+      <div class="row-kv tot"><span>固定＋投流月门槛</span><span class="num">${fmt(decTot)}</span></div>
+      <div style="margin-top:6px; font-size:12px; color:var(--muted);">
+        单台毛利 <span class="ed num" onclick="editMonthly(this,'unitMargin')">¥${m.unitMargin}</span> → 保本 ≈ <b>${Math.ceil(decTot/u)} 台（${(decTot/u/30).toFixed(1)} 单/天）</b>
+      </div>
+    </div>
+    <div class="step-box highlight">
+      <h4>2027 年 1 月起（待定 · 4人签实习）</h4>
+      <div class="row-kv"><span>1/15 工资保底（4×3,300+3×2,000）</span><span class="ed num" onclick="editMonthly(this,'janWageBase')">${fmt(m.janWageBase)}</span></div>
+      <div class="row-kv"><span>够钱上浮空间（约3,000/人）</span><span class="ed num" onclick="editMonthly(this,'janWageBuffer')">+${fmt(m.janWageBuffer)}</span></div>
+      <div class="row-kv"><span>AI 预算 ＋ 小蚁客服</span><span class="num">${fmt(m.ai + m.cs)}</span></div>
+      <div class="row-kv tot"><span>固定底线（保守上限）</span><span class="num" style="color:#b45309;">${fmt(janFixMax)}</span></div>
+      <div class="row-kv" style="margin-top:4px;"><span>日常投流（¥${STATE.adDaily}×30）</span><span class="num">${fmt(adMonth)}</span></div>
+      <div class="row-kv tot"><span>固定＋投流上限门槛</span><span class="num" style="color:#b45309;">${fmt(janTotMax)}</span></div>
+      <div style="margin-top:6px; font-size:12px; color:#78350f;">
+        上限保本跃升至 <b>${Math.ceil(janTotMax/u)} 台（${(janTotMax/u/30).toFixed(1)} 单/天）</b>
+      </div>
+    </div>
+  `;
+}
+
+function renderBohe() {
+  const el = document.getElementById('boheContainer');
+  if (!BASELINE.bohe.loaded) {
+    el.innerHTML = `
+      <div class="empty-guide">
+        <div style="font-weight:700; margin-bottom:8px; color:var(--ink);">等待周五放入薄荷记账 CSV 即可自动点亮支出四象限</div>
+        <ol style="margin:0; padding-left:18px; line-height:1.85;">
+          <li>薄荷记账全量 CSV → <code>04-对公与外账/01-薄荷记账/</code></li>
+          <li>微众公户流水 Excel → <code>04-对公与外账/02-微众公户流水/</code></li>
+          <li>电子税务局收到发票 Excel → <code>04-对公与外账/03-电子税务局发票/</code></li>
+        </ol>
+      </div>`;
+    return;
+  }
+  const b = BASELINE.bohe;
+  document.getElementById('boheDesc').textContent = `数据源：${b.file}（${b.date_range}）｜ 有效支出 ${b.valid_cnt} 笔（剔除转账 ${b.excluded_transfer} 笔、虚拟账户 ${b.excluded_virtual} 笔）`;
+  const tot = b.total || 1;
+  const bars = b.quads.map(q => {
+    const pct = (q.amount / tot * 100).toFixed(1);
+    return `<div style="margin-bottom:10px;">
+      <div class="row-kv"><span>${q.name}</span><span class="num"><b>${fmt(q.amount)}</b> (${pct}%)</span></div>
+      <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+    </div>`;
+  }).join('');
+  const topRows = b.top_items.slice(0, 8).map(t => `
+    <tr><td class="num">${t.date}</td><td>${t.cat}</td><td style="color:var(--muted)">${t.remark.slice(0,20)}</td><td class="r num">${fmt(t.amount)}</td></tr>
+  `).join('');
+  el.innerHTML = `<div style="margin-bottom:12px; font-size:13px;">统计期真实总支出：<b class="num" style="font-size:16px;">${fmt(b.total)}</b></div>${bars}
+    <div style="font-size:12.5px; font-weight:700; margin:14px 0 6px;">Top 8 大额真实支出</div>
+    <table><thead><tr><th>日期</th><th>分类</th><th>备注</th><th class="r">金额</th></tr></thead><tbody>${topRows}</tbody></table>`;
+}
+
+let showZeroSup = false;
+function toggleZeroSup() {
+  showZeroSup = !showZeroSup;
+  document.getElementById('zeroSupBox').style.display = showZeroSup ? 'block' : 'none';
+  document.getElementById('btnZeroSup').textContent = showZeroSup ? '收起已核销供应商' : '展开已核销归零供应商';
+}
+function renderSuppliers() {
+  const q = (document.getElementById('supSearch').value || '').trim().toLowerCase();
+  const indexed = STATE.suppliers.map((s, idx) => ({ ...s, idx, gap: Math.max(0, Math.round((s.net_paid - s.invoiced)*100)/100) }));
+  const active = indexed.filter(s => s.gap > 0.01 && (!q || s.name.toLowerCase().includes(q))).sort((a,b)=>b.gap-a.gap);
+  const zero = indexed.filter(s => s.gap <= 0.01 && (!q || s.name.toLowerCase().includes(q)));
+  const maxGap = Math.max(1, ...active.map(s => s.gap));
+
+  document.getElementById('supList').innerHTML = active.map(s => {
+    const pct = Math.min(100, s.gap / maxGap * 100);
+    return `<div style="margin-bottom:10px;">
+      <div class="row-kv">
+        <span><b>${s.name}</b></span>
+        <span style="display:flex; align-items:center; gap:8px;">
+          <span class="num" style="color:var(--danger); font-weight:700;">待开 ${fmt(s.gap)}</span>
+          <button class="btn" style="padding:2px 8px; font-size:11px; line-height:1.4;" onclick="copyChaseInvoice(${s.idx})" title="复制微信催票话术（自动带入金额与开票抬头）">复制催票</button>
+        </span>
+      </div>
+      <div style="font-size:11.5px; color:var(--muted); display:flex; justify-content:space-between;">
+        <span>净付 ${fmt(s.net_paid)} · 已开 <span class="ed num" onclick="editSupInv(this, ${s.idx})" title="点击修改已开票金额">${fmt(s.invoiced)}</span></span>
+        <span>普票不加点</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill danger" style="width:${pct}%"></div></div>
+    </div>`;
+  }).join('') || '<div style="color:var(--muted); font-size:12.5px;">无匹配待开供应商</div>';
+
+  document.getElementById('zeroSupBox').innerHTML = `<table><thead><tr><th>已核销供应商</th><th class="r">净付 / 已开(可改)</th></tr></thead><tbody>` +
+    zero.map(s => `<tr><td>${s.name}</td><td class="r num" style="color:var(--ok);">${fmt(s.net_paid)} / <span class="ed" onclick="editSupInv(this, ${s.idx})">${fmt(s.invoiced)}</span></td></tr>`).join('') + `</tbody></table>`;
+}
+
+window.copyChaseInvoice = (idx) => {
+  const s = STATE.suppliers[idx];
+  if (!s) return;
+  const gap = Math.max(0, Math.round((s.net_paid - s.invoiced) * 100) / 100);
+  const detail = s.invoiced > 0.01
+    ? `公户累计已付 ${fmt(s.net_paid)}，已收票 ${fmt(s.invoiced)}`
+    : `公户已付 ${fmt(s.net_paid)}，暂未收到发票`;
+  const comp = (BASELINE && BASELINE.company) || { name: '', tax_id: '' };
+  const txt = `你好，麻烦抽空帮我们开一下之前的电子普票，这边对公账核对还有 ${fmt(gap)} 待开（${detail}）。
+
+开票信息：
+抬头：${comp.name}
+税号：${comp.tax_id}
+类型：电子普通发票（数电普票）
+
+开好发我一下 PDF 就行，谢谢！`;
+  const fallbackCopy = () => {
+    const ta = document.createElement('textarea');
+    ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); showToast(`已复制「${s.name}」催票话术`); }
+    catch (e) { prompt('请手动复制催票话术：', txt); }
+    document.body.removeChild(ta);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => showToast(`已复制「${s.name}」催票话术`)).catch(fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
+};
+
+function copyBossBrief() {
+  if (!lastSimSummary) return;
+  const { minPt, pt1215, pt0115, statusTxt } = lastSimSummary;
+  const futTb = STATE.scheduled.reduce((s,r)=>s+(r.taobao||0), 0);
+  const futDy = STATE.scheduled.reduce((s,r)=>s+(r.douyin||0), 0);
+  const futRed = STATE.scheduled.reduce((s,r)=>s+(r.red||0), 0);
+  const futTot = futTb + futDy + futRed;
+  const gapSups = STATE.suppliers.filter(s => (s.net_paid - s.invoiced) > 0.01);
+  const gapTot = gapSups.reduce((s,x)=>s+(x.net_paid - x.invoiced), 0);
+  const sugs = computeLongTermSuggestions();
+  const ltLines = STATE.longTerm.map((it, i) => it.enabled ? `   - ${it.label} ${it.amount>0?fmt(it.amount):'待定'}：${sugs[i].text}` : '').filter(Boolean).join('\n');
+
+  const txt = `【财务现金流简报｜${STATE.anchorDate}】
+1. 当前微众公户余额：${fmt(STATE.bankBalance)}（安全垫红线 ${fmt(STATE.safetyFloor)}）
+2. 未来已排期回款：${fmt(futTot)}（淘宝 ${fmt(futTb)}、抖店 ${fmt(futDy)}、小红书 ${fmt(futRed)}）
+3. 支出与发薪比对（延迟${STATE.delay}天、日毛发${STATE.dailyGross}单/退货率${STATE.refundRate}%/净${getNetDailyOrders()}单、按10/14/17天分渠道账期、投流¥${STATE.adDaily}/天、快递¥${STATE.expressUnit}/单）：
+   - 评估结论：${statusTxt}；最低点 ${fmt(minPt.bal)}（${minPt.date}）
+   - 12/15 发11月工资后：${pt1215 ? fmt(pt1215.bal) : '—'}；1/15 调薪发薪后：${pt0115 ? fmt(pt0115.bal) : '—'}
+4. 长期待支出谈账期参考：
+${ltLines}
+5. 待开发票缺口：共${gapSups.length}家合计 ${fmt(gapTot)}（普票不加点）。`;
+  navigator.clipboard.writeText(txt).then(() => showToast('已复制老板简报（含长期待支出建议）')).catch(() => prompt('请手动复制：', txt));
+}
+
+const CHECKS = [
+  { id: 'c1', title: '1. 归类把关：这笔钱属于哪一象限？', desc: '区分 T1 量产、R1 研发打样、日常投流与一次性项目，不让研发开销扭曲 T1 单月利润。' },
+  { id: 'c2', title: '2. 基准比价与月底核重（中通条款 6）', desc: '对照 T1 ¥200/台、投流 ¥350/天、小蚁客服档位；每月底必核中通 2.2kg/3kg 超重月结单。' },
+  { id: 'c3', title: '3. 谈账期先看池子：大额款排队再排入', desc: '备货/组装/注塑等大额款先放「长期待支出池」按销量情景算出安全付款日，谈妥后再点「排入」。' },
+  { id: 'c4', title: '4. 票据闭环：每周五批量对账', desc: '供应商统一普票不加点；中通加 6% 先问外账是否划算；每周五用电子税务局发票表＋公户流水一次性核销。' },
+];
+function renderChecklist() {
+  const saved = JSON.parse(localStorage.getItem('t1_fin_checks') || '{}');
+  document.getElementById('checklistGrid').innerHTML = CHECKS.map(c => `
+    <label class="chk-item ${saved[c.id] ? 'done' : ''}">
+      <input type="checkbox" ${saved[c.id] ? 'checked' : ''} onchange="toggleCheck('${c.id}', this.checked)">
+      <div><div style="font-weight:700;">${c.title}</div><div style="color:var(--muted); margin-top:2px;">${c.desc}</div></div>
+    </label>
+  `).join('');
+}
+function toggleCheck(id, val) {
+  const saved = JSON.parse(localStorage.getItem('t1_fin_checks') || '{}');
+  saved[id] = val; localStorage.setItem('t1_fin_checks', JSON.stringify(saved)); renderChecklist();
+}
+function resetChecklist() { localStorage.removeItem('t1_fin_checks'); renderChecklist(); showToast('已重置勾选'); }
+
+function renderAll() {
+  renderHero();
+  renderSimAndTable();
+  renderExpensesAndLongTerm();
+  renderMonthlyStep();
+  renderBohe();
+  renderSuppliers();
+  renderChecklist();
+}
+
+function b64EncodeUtf8(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+function b64DecodeUtf8(b64) {
+  const bin = atob(b64.replace(/\s/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder('utf-8').decode(bytes);
+}
+function getCloudToken() {
+  try { return (localStorage.getItem(TOKEN_KEY) || '').trim(); } catch (e) { return ''; }
+}
+function setCloudPill(text, cls) {
+  const el = document.getElementById('cloudSyncPill');
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'btn ghost sm' + (cls ? ' ' + cls : '');
+}
+function fmtHHMM(ts) {
+  const d = new Date(ts || Date.now());
+  return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+}
+
+async function pullFromCloud(silent) {
+  const token = getCloudToken();
+  if (!token || !CLOUD_CFG.owner || !CLOUD_CFG.data_repo) return false;
+  setCloudPill('☁️ 拉取中...', 'sync-busy');
+  try {
+    const url = `https://api.github.com/repos/${CLOUD_CFG.owner}/${CLOUD_CFG.data_repo}/contents/state.json?t=${Date.now()}`;
+    const resp = await fetch(url, {
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Accept': 'application/vnd.github+json',
+      }
+    });
+    if (!resp.ok) {
+      const msg = resp.status === 401 || resp.status === 403 ? '密钥无效或权限不足' : `拉取失败 (${resp.status})`;
+      setCloudPill('☁️ 同步异常', 'sync-err');
+      if (!silent) showToast(msg);
+      return false;
+    }
+    const data = await resp.json();
+    cloudSha = data.sha;
+    const doc = JSON.parse(b64DecodeUtf8(data.content));
+    if (doc.baseline) BASELINE = doc.baseline;
+    if (doc.state) {
+      STATE = doc.state;
+      if (!STATE.longTerm && BASELINE) STATE.longTerm = buildDefaultState().longTerm;
+      saveState(true);
+    } else if (BASELINE) {
+      STATE = loadState();
+    }
+    cloudLastUpdatedAt = doc.updated_at || Date.now();
+    document.getElementById('cloudLockOverlay').style.display = 'none';
+    if (BASELINE && BASELINE.company && BASELINE.company.brand) {
+      document.getElementById('brandTitleSpan').textContent = BASELINE.company.brand + ' · 财务支出与现金流看板';
+    }
+    syncControlsFromState();
+    renderAll();
+    setCloudPill('☁️ 已同步 ' + fmtHHMM(cloudLastUpdatedAt), 'sync-ok');
+    if (!silent) showToast('已从云端拉取最新账目');
+    return true;
+  } catch (e) {
+    setCloudPill('☁️ 离线/重试', 'sync-err');
+    if (!silent) showToast('云端连接失败，请检查网络');
+    return false;
+  }
+}
+
+function scheduleCloudPush() {
+  const token = getCloudToken();
+  if (!token || !CLOUD_CFG.owner || !CLOUD_CFG.data_repo || !BASELINE || !STATE) return;
+  setCloudPill('☁️ 待同步...', 'sync-busy');
+  if (cloudPushTimer) clearTimeout(cloudPushTimer);
+  cloudPushTimer = setTimeout(() => pushToCloud(false), 1500);
+}
+
+async function pushToCloud(isRetry) {
+  const token = getCloudToken();
+  if (!token || !CLOUD_CFG.owner || !CLOUD_CFG.data_repo || !BASELINE || !STATE) return;
+  setCloudPill('☁️ 同步中...', 'sync-busy');
+  try {
+    const url = `https://api.github.com/repos/${CLOUD_CFG.owner}/${CLOUD_CFG.data_repo}/contents/state.json`;
+    if (!cloudSha) {
+      const g = await fetch(url + '?t=' + Date.now(), {
+        headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json' }
+      });
+      if (g.ok) { const gd = await g.json(); cloudSha = gd.sha; }
+    }
+    const nowTs = Date.now();
+    const isMob = /iPhone|iPad|Android|Mobile/i.test(navigator.userAgent);
+    const doc = {
+      schema_version: 1,
+      updated_at: nowTs,
+      updated_by: isMob ? 'mobile_pwa' : 'desktop_web',
+      baseline: BASELINE,
+      state: STATE,
+    };
+    const body = {
+      message: 'sync: ' + (isMob ? 'mobile' : 'web') + ' edit ' + new Date(nowTs).toISOString().slice(0,19),
+      content: b64EncodeUtf8(JSON.stringify(doc, null, 2)),
+    };
+    if (cloudSha) body.sha = cloudSha;
+    const resp = await fetch(url, {
+      method: 'PUT',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Accept': 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    if (resp.status === 409 && !isRetry) {
+      cloudSha = null;
+      return pushToCloud(true);
+    }
+    if (!resp.ok) {
+      setCloudPill('☁️ 上传失败', 'sync-err');
+      showToast('云端上传失败，已暂存本地');
+      return;
+    }
+    const rd = await resp.json();
+    cloudSha = rd.content && rd.content.sha ? rd.content.sha : cloudSha;
+    cloudLastUpdatedAt = nowTs;
+    setCloudPill('☁️ 已同步 ' + fmtHHMM(nowTs), 'sync-ok');
+  } catch (e) {
+    setCloudPill('☁️ 离线暂存', 'sync-err');
+  }
+}
+
+window.unlockWithToken = async () => {
+  const inp = document.getElementById('cloudTokenInput');
+  const err = document.getElementById('cloudLockErr');
+  const tk = (inp.value || '').trim();
+  if (!tk) { err.textContent = '请输入同步密钥'; err.style.display = 'block'; return; }
+  err.style.display = 'none';
+  localStorage.setItem(TOKEN_KEY, tk);
+  const ok = await pullFromCloud(true);
+  if (!ok) {
+    localStorage.removeItem(TOKEN_KEY);
+    err.textContent = '连接私有库失败，请检查密钥是否正确或网络是否可连 GitHub';
+    err.style.display = 'block';
+  } else {
+    showToast('云端解锁成功，已拉取最新账目');
+  }
+};
+
+window.onCloudPillClick = () => {
+  const tk = getCloudToken();
+  if (!tk) {
+    document.getElementById('cloudLockOverlay').style.display = 'flex';
+    return;
+  }
+  pullFromCloud(false);
+};
+
+async function bootApp() {
+  // Support one-time #k=<token> auto-import (immediately strips token from URL bar)
+  if (location.hash && location.hash.startsWith('#k=')) {
+    const tk = decodeURIComponent(location.hash.slice(3)).trim();
+    if (tk) localStorage.setItem(TOKEN_KEY, tk);
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  }
+  const tk = getCloudToken();
+  if (CLOUD_CFG.shell_mode || !BASELINE) {
+    if (!tk) {
+      document.getElementById('cloudLockOverlay').style.display = 'flex';
+      return;
+    }
+    const ok = await pullFromCloud(true);
+    if (!ok) {
+      document.getElementById('cloudLockOverlay').style.display = 'flex';
+      const err = document.getElementById('cloudLockErr');
+      err.textContent = '无法连接云端私有库，请检查网络或重新输入密钥';
+      err.style.display = 'block';
+    }
+    return;
+  }
+  // Offline local HTML mode: render immediately, then silently sync if token exists
+  STATE = loadState();
+  syncControlsFromState();
+  renderAll();
+  if (tk) {
+    pullFromCloud(true);
+  } else {
+    setCloudPill('☁️ 绑定云同步', '');
+  }
+}
+
+bootApp();
+</script>
+</body>
+</html>
