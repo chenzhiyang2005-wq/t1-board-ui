@@ -740,6 +740,18 @@ window.editBank = el => startEdit(el, STATE.bankBalance, 'text', raw => {
     if (!isNaN(num)) STATE.bankBalance = Math.round(num * 100) / 100;
   }
 });
+window.calibrateTodayBank = () => {
+  const today = getTodayStr();
+  const raw = prompt(`请输入微众公户今日 (${today}) 的真实余额（元）：\n（校准后将把锚点日期更新为今天，以真实余额重新向后推演）`, String(STATE.bankBalance));
+  if (raw === null) return;
+  const num = parseFloat(String(raw).trim().replace(/[,¥￥]/g, ''));
+  if (isNaN(num)) { showToast('金额无效'); return; }
+  STATE.bankBalance = Math.round(num * 100) / 100;
+  STATE.anchorDate = today;
+  saveState();
+  renderAll();
+  showToast(`已校准今日 (${today}) 实报公户余额 ${fmt(STATE.bankBalance)}`);
+};
 window.markExpPaid = idx => {
   const e = STATE.expenses[idx];
   if (!e) return;
@@ -849,13 +861,22 @@ function renderHero() {
     `<span class="badge ${(i>=1 && b.includes('待周五')) ? 'warn' : ''}">${b}</span>`
   ).join('');
 
-  const bal = STATE.bankBalance;
+  const today = getTodayStr();
+  const isRolled = today > STATE.anchorDate;
+  const ptsHero = computeCurve('2027-01-20', false);
+  const todayPt = isRolled ? (ptsHero.find(p => p.date === today) || ptsHero[0]) : null;
+  const displayBal = todayPt ? todayPt.bal : STATE.bankBalance;
   const floor = STATE.safetyFloor;
-  const cushion = bal - floor;
+  const cushion = Math.round((displayBal - floor) * 100) / 100;
 
-  const futTb = STATE.scheduled.reduce((s,r)=>s+(r.taobao||0), 0);
-  const futDy = STATE.scheduled.reduce((s,r)=>s+(r.douyin||0), 0);
-  const futRed = STATE.scheduled.reduce((s,r)=>s+(r.red||0), 0);
+  // Split scheduled collections: already rolled into today's projected balance (<= today when rolled) vs remaining future
+  const remRows = isRolled ? STATE.scheduled.filter(r => r.date > today) : STATE.scheduled;
+  const rolledRows = isRolled ? STATE.scheduled.filter(r => r.date >= STATE.anchorDate && r.date <= today) : [];
+  const rolledTot = rolledRows.reduce((s,r)=>s+(r.taobao||0)+(r.douyin||0)+(r.red||0), 0);
+
+  const futTb = remRows.reduce((s,r)=>s+(r.taobao||0), 0);
+  const futDy = remRows.reduce((s,r)=>s+(r.douyin||0), 0);
+  const futRed = remRows.reduce((s,r)=>s+(r.red||0), 0);
   const futTot = futTb + futDy + futRed;
 
   const activeExps = STATE.expenses.filter(e => e.enabled);
@@ -867,20 +888,37 @@ function renderHero() {
   const ltTot = ltEnabled.reduce((s,x)=>s+(x.amount||0), 0);
   const ltTbd = ltEnabled.filter(x => (x.amount||0) <= 0).length;
 
-  const dates = STATE.scheduled.map(r => r.date);
-  const spanStr = dates.length ? `${dates[0].slice(5)} ～ ${dates[dates.length-1].slice(5)}` : '—';
+  const dates = remRows.map(r => r.date);
+  const spanStr = dates.length ? `${dates[0].slice(5)} ～ ${dates[dates.length-1].slice(5)}` : '已全部滚入';
+
+  const bankTitle = isRolled
+    ? `微众公户 · 今日 (${today.slice(5)}) 预计滚动余额`
+    : `微众银行公户余额（${STATE.anchorDate.slice(5)} 实报·点击可改）`;
+  const anchorSubHtml = isRolled
+    ? `<div style="font-size:12px; color:rgba(255,255,255,.78); margin-bottom:6px;">
+         ${STATE.anchorDate.slice(5)} 实报锚点：<span class="ed num" onclick="editBank(this)" title="点击修改锚点余额或输入-1000/+2000">${fmt(STATE.bankBalance)}</span>
+         · <span class="meta-link" onclick="calibrateTodayBank()" style="color:#93c5fd;">校准今日实报</span>
+       </div>`
+    : '';
+  const bigValHtml = isRolled
+    ? `<span onclick="calibrateTodayBank()" style="cursor:pointer;" title="今日预计滚动余额（已含截至今日回款与支出）；点击校准今日实报余额">${fmt(displayBal)}</span>`
+    : `<span class="ed" onclick="editBank(this)" title="点击直接调整或输入-1000/+2000">${fmt(displayBal)}</span>`;
+  const sumDescHtml = isRolled
+    ? `剩余待回款（${rolledRows.length}天共 ${fmt(rolledTot)} 已自动滚入左侧今日余额）`
+    : `基线：${BASELINE.collections.file}（修改下表任意回款格，此处自动重算）`;
 
   document.getElementById('heroSection').innerHTML = `
     <div class="hero-bank">
       <div>
         <div class="lbl">
-          <span>微众银行公户余额（点击数字直接修改）</span>
+          <span>${bankTitle}</span>
           <span class="hero-pill ${cushion>=0?'':'danger'}">${cushion >= 0 ? '高于安全线' : '已跌破安全线'}</span>
         </div>
-        <div class="big num"><span class="ed" onclick="editBank(this)" title="点击直接调整公户余额">${fmt(bal)}</span></div>
+        <div class="big num">${bigValHtml}</div>
+        ${anchorSubHtml}
         <div style="font-size:12.5px; color:rgba(255,255,255,.8);">
           安全垫红线 <span class="ed num" onclick="editFloor(this)" title="点击修改安全垫红线">${fmt(floor)}</span>
-          ｜ 当前可动用余量 <b class="num" style="color:#fff;">${fmt(cushion)}</b>
+          ｜ 今日可动用余量 <b class="num" style="color:#fff;">${fmt(cushion)}</b>
         </div>
       </div>
       <div class="meta">
@@ -894,8 +932,8 @@ function renderHero() {
       <div>
         <div class="sum-top">
           <div>
-            <h2>合并回款表 · 未来已排期汇总（${spanStr}）</h2>
-            <div style="font-size:12px; color:var(--muted);">基线：${BASELINE.collections.file}（修改下表任意回款格，此处自动重算）</div>
+            <h2>剩余待回款汇总（${spanStr}）</h2>
+            <div style="font-size:12px; color:var(--muted);">${sumDescHtml}</div>
           </div>
           <div class="tot num">+${fmt(futTot)}</div>
         </div>
