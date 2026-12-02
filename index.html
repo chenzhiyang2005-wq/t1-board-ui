@@ -869,9 +869,10 @@ function renderHero() {
   const floor = STATE.safetyFloor;
   const cushion = Math.round((displayBal - floor) * 100) / 100;
 
-  // Split scheduled collections: already rolled into today's projected balance (<= today when rolled) vs remaining future
-  const remRows = isRolled ? STATE.scheduled.filter(r => r.date > today) : STATE.scheduled;
-  const rolledRows = isRolled ? STATE.scheduled.filter(r => r.date >= STATE.anchorDate && r.date <= today) : [];
+  // Always roll remaining scheduled collections past cutoffDate = max(today, anchorDate)
+  const cutoffDate = today > STATE.anchorDate ? today : STATE.anchorDate;
+  const remRows = STATE.scheduled.filter(r => r.date > cutoffDate);
+  const rolledRows = STATE.scheduled.filter(r => r.date <= cutoffDate);
   const rolledTot = rolledRows.reduce((s,r)=>s+(r.taobao||0)+(r.douyin||0)+(r.red||0), 0);
 
   const futTb = remRows.reduce((s,r)=>s+(r.taobao||0), 0);
@@ -903,8 +904,8 @@ function renderHero() {
   const bigValHtml = isRolled
     ? `<span onclick="calibrateTodayBank()" style="cursor:pointer;" title="今日预计滚动余额（已含截至今日回款与支出）；点击校准今日实报余额">${fmt(displayBal)}</span>`
     : `<span class="ed" onclick="editBank(this)" title="点击直接调整或输入-1000/+2000">${fmt(displayBal)}</span>`;
-  const sumDescHtml = isRolled
-    ? `剩余待回款（${rolledRows.length}天共 ${fmt(rolledTot)} 已自动滚入左侧今日余额）`
+  const sumDescHtml = rolledRows.length > 0
+    ? `仅统计 ${cutoffDate.slice(5)} 之后未到回款（前 ${rolledRows.length} 天共 ${fmt(rolledTot)} 已到账/滚入公户）`
     : `基线：${BASELINE.collections.file}（修改下表任意回款格，此处自动重算）`;
 
   document.getElementById('heroSection').innerHTML = `
