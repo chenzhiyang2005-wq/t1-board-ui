@@ -721,8 +721,37 @@ window.jumpToLongTab = () => {
   document.getElementById('cardPayManager').scrollIntoView({ behavior: 'smooth', block: 'center' });
 };
 
-// Inline edit handlers
-window.editBank = el => startEdit(el, STATE.bankBalance, 'number', v => { STATE.bankBalance = v; });
+function getTodayStr() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+// Inline edit handlers (editBank supports direct value OR +/- relative delta like -1000)
+window.editBank = el => startEdit(el, STATE.bankBalance, 'text', raw => {
+  const s = String(raw).trim();
+  if (/^[+-]\s*\d+(\.\d+)?$/.test(s)) {
+    const delta = parseFloat(s.replace(/\s+/g, ''));
+    if (!isNaN(delta)) {
+      STATE.bankBalance = Math.round((STATE.bankBalance + delta) * 100) / 100;
+      showToast(`公户余额已${delta >= 0 ? '增加' : '扣减'} ${fmt(Math.abs(delta))}`);
+    }
+  } else {
+    const num = parseFloat(s.replace(/[,¥￥]/g, ''));
+    if (!isNaN(num)) STATE.bankBalance = Math.round(num * 100) / 100;
+  }
+});
+window.markExpPaid = idx => {
+  const e = STATE.expenses[idx];
+  if (!e) return;
+  const deduct = confirm(`确认将「${e.label} (${fmt(e.amount)})」标记为已付并核销？\n\n• 点「确定」：同时从当前公户余额中扣除 ${fmt(e.amount)}\n• 点「取消」：仅核销待付款，不改公户余额（若你已按微众最新余额改过，请点取消）`);
+  if (deduct) {
+    STATE.bankBalance = Math.round((STATE.bankBalance - e.amount) * 100) / 100;
+  }
+  STATE.expenses.splice(idx, 1);
+  saveState();
+  renderAll();
+  showToast(deduct ? `已核销「${e.label}」并扣除公户 ${fmt(e.amount)}` : `已核销「${e.label}」（公户余额未变）`);
+};
 window.editFloor = el => startEdit(el, STATE.safetyFloor, 'number', v => { STATE.safetyFloor = Math.max(0, v); });
 window.editSchedCell = (el, dateStr, field) => {
   let row = STATE.scheduled.find(r => r.date === dateStr);
@@ -918,12 +947,16 @@ function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false) {
 
   const expMap = {};
   const expItems = {};
+  const today = getTodayStr();
+  const rollDate = today > startDate ? today : startDate;
   STATE.expenses.forEach((e, idx) => {
     if (!e.enabled) return;
-    if (e.date < startDate || e.date > horizonEnd) return;
-    expMap[e.date] = (expMap[e.date] || 0) + e.amount;
-    expItems[e.date] = expItems[e.date] || [];
-    expItems[e.date].push({ idx, label: e.label, amt: e.amount, isCustom: e.kind === 'custom' });
+    const isOverdue = e.date < rollDate;
+    const effDate = isOverdue ? rollDate : e.date;
+    if (effDate < startDate || effDate > horizonEnd) return;
+    expMap[effDate] = (expMap[effDate] || 0) + e.amount;
+    expItems[effDate] = expItems[effDate] || [];
+    expItems[effDate].push({ idx, label: e.label, amt: e.amount, isCustom: e.kind === 'custom', isOverdue, origDate: e.date });
   });
 
   if (includeRecurringFeb) {
@@ -1075,18 +1108,24 @@ function renderSimAndTable() {
 
   let sTb=0, sDy=0, sRed=0, sIn=0, sFix=0, sOps=0;
   const canEditSched = (STATE.delay === 0);
+  const today = getTodayStr();
   const rowsHtml = slice.map(p => {
     sTb += p.tbIn; sDy += p.dyIn; sRed += p.redIn; sIn += p.totalIn; sFix += p.fixOut; sOps += p.opsOut;
+    const isPast = p.date < today;
+    const isToday = p.date === today;
     const rowCls = p.bal < STATE.safetyFloor ? 'row-danger' : (p.fixOut > 0 ? 'row-pay' : '');
+    const rowStyle = isPast ? 'opacity:.58;' : (isToday ? 'background:#eff6ff;' : '');
     const payChips = p.items.map(it =>
-      `<span class="pay-chip ${it.isCustom?'custom':''}">
+      `<span class="pay-chip ${it.isCustom?'custom':''}" style="${it.isOverdue?'background:#fef3c7;border-color:#f59e0b;':''}">
+        ${it.isOverdue ? `<span style="color:#b45309;font-weight:700;font-size:10.5px;">[逾期顺延·原${it.origDate.slice(5)}]</span> ` : ''}
         <span class="ed" onclick="editExpField(this, ${it.idx}, 'label', 'text')" title="点击改名称">${it.label}</span>
         <span class="ed num" onclick="editExpField(this, ${it.idx}, 'amount', 'number')" title="点击改金额">${fmt(it.amt)}</span>
-        <button class="del-x" onclick="toggleExp(${it.idx}, false)" title="暂时关闭这笔待付">×</button>
+        <button class="del-x" style="color:#059669;font-weight:700;" onclick="markExpPaid(${it.idx})" title="标记已付并核销">✓</button>
       </span>`
     ).join('') + `<button class="mini-add" onclick="quickAddDayExp('${p.date}')" title="在这天加一笔待付款">+</button>`;
 
-    const dtLabel = p.isEvening ? `${p.date.slice(5)} <span style="color:var(--muted);font-size:11px;">(晚间待到)</span>` : `${p.date.slice(5)} <span style="color:var(--muted);font-size:11px;">${p.wk}</span>`;
+    const todayTag = isToday ? ' <span style="background:#1e3a8a;color:#fff;font-size:10px;padding:1px 5px;border-radius:4px;font-weight:600;">今天</span>' : '';
+    const dtLabel = (p.isEvening ? `${p.date.slice(5)} <span style="color:var(--muted);font-size:11px;">(晚间待到)</span>` : `${p.date.slice(5)} <span style="color:var(--muted);font-size:11px;">${p.wk}</span>`) + todayTag;
     const inSub = p.newSalesIn > 0 ? `<div style="font-size:10.5px;color:var(--muted);">新单+${fmtPlain(p.newSalesIn)}</div>` : '';
     const netCls = p.netDay >= 0 ? 'c-in' : 'c-out';
     const balStyle = p.bal < STATE.safetyFloor ? 'color:var(--danger);font-weight:700;' : 'font-weight:700;';
@@ -1097,7 +1136,7 @@ function renderSimAndTable() {
       return `<span class="ed ${val>0?'':'c-zero'}" onclick="editSchedCell(this,'${p.date}','${field}')" title="点击修改当日回款">${txt}</span>`;
     };
 
-    return `<tr class="${rowCls}">
+    return `<tr class="${rowCls}" style="${rowStyle}">
       <td class="num" style="white-space:nowrap;">${dtLabel}</td>
       <td class="r num">${cellHtml(p.tbIn, 'taobao')}</td>
       <td class="r num">${cellHtml(p.dyIn, 'douyin')}</td>
@@ -1217,15 +1256,21 @@ function renderExpensesAndLongTerm() {
   document.getElementById('tabBtnLong').textContent = `长期待支出池 (${ltCnt})`;
 
   // Tab 1: Scheduled
-  document.getElementById('expTable').innerHTML = STATE.expenses.map((e, idx) => `
-    <tr style="${e.enabled?'':'opacity:.45;'}">
+  const today = getTodayStr();
+  document.getElementById('expTable').innerHTML = STATE.expenses.map((e, idx) => {
+    const overdue = e.enabled && e.date < today;
+    const odBadge = overdue ? ' <span style="background:#fef3c7;color:#b45309;font-size:10.5px;padding:1px 5px;border-radius:4px;font-weight:600;">逾期未付·顺延今日</span>' : '';
+    return `<tr style="${e.enabled?'':'opacity:.45;'}">
       <td><input type="checkbox" ${e.enabled?'checked':''} onchange="toggleExp(${idx}, this.checked)"></td>
       <td class="num"><span class="ed" onclick="editExpField(this, ${idx}, 'date', 'date')" title="点击修改日期">${e.date}</span></td>
-      <td><span class="ed" onclick="editExpField(this, ${idx}, 'label', 'text')" title="点击修改名称">${e.label}</span></td>
+      <td><span class="ed" onclick="editExpField(this, ${idx}, 'label', 'text')" title="点击修改名称">${e.label}</span>${odBadge}</td>
       <td class="r num"><b><span class="ed" onclick="editExpField(this, ${idx}, 'amount', 'number')" title="点击修改金额">${fmt(e.amount)}</span></b></td>
-      <td><button class="del-x" onclick="deleteExp(${idx})" title="删除">×</button></td>
-    </tr>
-  `).join('');
+      <td style="white-space:nowrap;">
+        <button class="btn" style="padding:2px 7px;font-size:11px;background:#059669;" onclick="markExpPaid(${idx})" title="标记已付并核销">✓ 已付</button>
+        <button class="del-x" onclick="deleteExp(${idx})" title="删除">×</button>
+      </td>
+    </tr>`;
+  }).join('');
 
   // Tab 2: Long-term queue
   document.getElementById('ltScenarioTxt').textContent = `毛发${STATE.dailyGross}单(净${getNetDailyOrders()}单)/天 · 延迟${STATE.delay}天`;
