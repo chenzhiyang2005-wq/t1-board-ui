@@ -876,6 +876,8 @@ function renderHero() {
   const rolledTot = rolledRows.reduce((s,r)=>s+(r.taobao||0)+(r.douyin||0)+(r.red||0), 0);
 
   const futTb = remRows.reduce((s,r)=>s+(r.taobao||0), 0);
+  const futTbA = remRows.reduce((s,r)=>s+(r.tb_alipay!=null?r.tb_alipay:(r.taobao||0)), 0);
+  const futTbW = remRows.reduce((s,r)=>s+(r.tb_wechat||0), 0);
   const futDy = remRows.reduce((s,r)=>s+(r.douyin||0), 0);
   const futRed = remRows.reduce((s,r)=>s+(r.red||0), 0);
   const futTot = futTb + futDy + futRed;
@@ -942,7 +944,7 @@ function renderHero() {
           <div class="plat-card">
             <div class="p-name"><span>淘宝（支付宝＋微信）</span><span>${futTot>0?(futTb/futTot*100).toFixed(1):'0.0'}%</span></div>
             <div class="p-val num">${fmt(futTb)}</div>
-            <div class="p-sub">点下表淘宝列可逐日调整</div>
+            <div class="p-sub"><span style="color:#2563eb;">支 ${fmt(futTbA)}</span> · <span style="color:#059669;font-weight:600;">微 ${fmt(futTbW)}</span></div>
           </div>
           <div class="plat-card">
             <div class="p-name"><span>抖店（明确＋估算）</span><span>${futTot>0?(futDy/futTot*100).toFixed(1):'0.0'}%</span></div>
@@ -976,8 +978,10 @@ function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false) {
   for (const row of STATE.scheduled) {
     const nd = addDays(row.date, delay);
     if (nd >= startDate && nd <= horizonEnd) {
-      if (!schedMap[nd]) schedMap[nd] = { tb: 0, dy: 0, red: 0, tot: 0 };
+      if (!schedMap[nd]) schedMap[nd] = { tb: 0, tbA: 0, tbW: 0, dy: 0, red: 0, tot: 0 };
       schedMap[nd].tb += (row.taobao || 0);
+      schedMap[nd].tbA += (row.tb_alipay != null ? row.tb_alipay : (row.taobao || 0));
+      schedMap[nd].tbW += (row.tb_wechat || 0);
       schedMap[nd].dy += (row.douyin || 0);
       schedMap[nd].red += (row.red || 0);
       schedMap[nd].tot += (row.taobao || 0) + (row.douyin || 0) + (row.red || 0);
@@ -1019,7 +1023,7 @@ function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false) {
   let cur = startDate, idx = 0;
 
   while (cur <= horizonEnd) {
-    const sm = schedMap[cur] || { tb: 0, dy: 0, red: 0, tot: 0 };
+    const sm = schedMap[cur] || { tb: 0, tbA: 0, tbW: 0, dy: 0, red: 0, tot: 0 };
     // Platform-specific settlement lags for new shipments starting day 1 (anchor + 1):
     // Douyin 10d, Taobao-Alipay 10d, Xiaohongshu 14d, Taobao-WeChat 17d (+ user delay stress)
     let newTb = 0, newDy = 0, newRed = 0;
@@ -1046,7 +1050,7 @@ function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false) {
 
     pts.push({
       date: cur, wk: getWk(cur), idx,
-      tbIn: sm.tb, dyIn: sm.dy, redIn: sm.red, schedIn: sm.tot,
+      tbIn: sm.tb, tbA: sm.tbA || 0, tbW: sm.tbW || 0, dyIn: sm.dy, redIn: sm.red, schedIn: sm.tot,
       newTb, newDy, newRed, newSalesIn, totalIn,
       fixOut, items: expItems[cur] || [],
       adOut, expOut, opsOut: adOut + expOut,
@@ -1175,9 +1179,13 @@ function renderSimAndTable() {
       return `<span class="ed ${val>0?'':'c-zero'}" onclick="editSchedCell(this,'${p.date}','${field}')" title="点击修改当日回款">${txt}</span>`;
     };
 
+    const tbSub = p.tbW > 0.01
+      ? `<div style="font-size:10px;line-height:1.2;margin-top:2px;">${p.tbA>0.01?`<span style="color:#2563eb;">支${Math.round(p.tbA)}</span> · `:''}<span style="background:#ecfdf5;color:#059669;padding:0 3px;border-radius:3px;font-weight:600;">微${Math.round(p.tbW)}</span></div>`
+      : '';
+
     return `<tr class="${rowCls}" style="${rowStyle}">
       <td class="num" style="white-space:nowrap;">${dtLabel}</td>
-      <td class="r num">${cellHtml(p.tbIn, 'taobao')}</td>
+      <td class="r num">${cellHtml(p.tbIn, 'taobao')}${tbSub}</td>
       <td class="r num">${cellHtml(p.dyIn, 'douyin')}</td>
       <td class="r num">${cellHtml(p.redIn, 'red')}</td>
       <td class="r num ${p.totalIn>0?'c-in':'c-zero'}">${p.totalIn>0 ? '+'+fmtPlain(p.totalIn) : '0'}${inSub}</td>
