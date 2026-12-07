@@ -139,6 +139,20 @@
     padding: 12px 14px; background: #f8fafc; border: 1px solid var(--line); border-radius: 10px;
     margin-bottom: 14px; font-size: 12.5px;
   }
+  .ad-stage-row {
+    width: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    padding-top: 8px; border-top: 1px dashed #cbd5e1; font-size: 12px;
+  }
+  .ad-stage-lbl { font-weight: 600; color: #334155; margin-right: 2px; }
+  .ad-pill {
+    border: 1px solid #cbd5e1; background: #fff; color: #334155;
+    padding: 3px 9px; border-radius: 999px; font-size: 12px; cursor: pointer;
+    transition: all .12s ease; line-height: 1.4;
+  }
+  .ad-pill:hover { border-color: #6366f1; color: #4f46e5; }
+  .ad-pill.active { background: #4f46e5; border-color: #4f46e5; color: #fff; font-weight: 600; }
+  .ad-pill.off-active { background: #0f172a; border-color: #0f172a; color: #fff; font-weight: 600; }
+  .ad-hint { font-size: 11.5px; color: #475569; margin-left: 4px; }
   .ctrl-group { display: flex; align-items: center; gap: 6px; }
   .ctrl-group label { color: var(--muted); font-weight: 500; white-space: nowrap; }
   select, input[type="number"], input[type="date"], input[type="text"] {
@@ -312,7 +326,7 @@
       </div>
       <div style="display:flex; gap:8px; align-items:center;">
         <select id="tblRange" onchange="saveAndRender()" style="font-size:12px;">
-          <option value="sched">聚焦已排期窗口（至 12/19 含发薪与拼多多）</option>
+          <option value="sched">聚焦已排期窗口（至 12/23 含发薪与拼多多）</option>
           <option value="dec">查看 12 月全月（11/30 – 12/31）</option>
           <option value="all">跨月查看至 1/15 调薪发薪（11/30 – 01/20）</option>
         </select>
@@ -349,7 +363,7 @@
         </select>
       </div>
       <div class="ctrl-group">
-        <label>日投流(元)</label>
+        <label>常规投流(元)</label>
         <input type="number" id="ctrlAd" step="50" min="0" style="width:70px" onchange="saveAndRender()">
       </div>
       <div class="ctrl-group">
@@ -360,6 +374,21 @@
           <option value="4.5">若减重≤2kg：2kg档 ¥4.5/单</option>
           <option value="0">暂不计快递流出</option>
         </select>
+      </div>
+      <div class="ad-stage-row">
+        <span class="ad-stage-lbl">近期控量投流：</span>
+        <button type="button" class="ad-pill" id="adPre0" onclick="setAdPreset(0)">停投 ¥0</button>
+        <button type="button" class="ad-pill" id="adPre80" onclick="setAdPreset(80)">控量 ¥80</button>
+        <button type="button" class="ad-pill" id="adPre180" onclick="setAdPreset(180)">半速 ¥180</button>
+        <button type="button" class="ad-pill" id="adPreNorm" onclick="setAdPreset(null)">恢复常规</button>
+        <input type="number" id="ctrlAdShort" step="10" min="0" style="width:62px; padding:3px 6px; font-size:12px;" onchange="onAdShortInput()" title="自定义近期每日投流">
+        <span style="color:#64748b;">元/天 · 持续</span>
+        <button type="button" class="ad-pill" id="adDay3" onclick="setAdDays(3)">3天</button>
+        <button type="button" class="ad-pill" id="adDay7" onclick="setAdDays(7)">7天</button>
+        <button type="button" class="ad-pill" id="adDay10" onclick="setAdDays(10)">10天</button>
+        <button type="button" class="ad-pill" id="adDay14" onclick="setAdDays(14)">14天</button>
+        <button type="button" class="ad-pill" id="adDayAll" onclick="setAdDays(-1)">一直</button>
+        <span id="adStageHint" class="ad-hint"></span>
       </div>
       <div id="channelStrip" style="width:100%; font-size:11.5px; color:var(--muted); padding-top:4px; border-top:1px dashed #e2e8f0;"></div>
     </div>
@@ -555,6 +584,8 @@ function buildDefaultState() {
     refundRate: rb.refund_rate_1m,
     delay: 0,
     adDaily: 350,
+    adShortDaily: 80,
+    adShortDays: 7,
     expressUnit: 3.5,
     tblRange: 'sched',
     scheduled: JSON.parse(JSON.stringify(BASELINE.collections.scheduled)),
@@ -585,6 +616,8 @@ function loadState() {
       const expectedSnap = BASELINE.collections.snap_date + '|' + BASELINE.db.anchor.date + '|' + BASELINE.t1_shipped.net_units + '|v7.0';
       if (parsed && parsed.baseSnap === expectedSnap) {
         if (!parsed.longTerm) parsed.longTerm = buildDefaultState().longTerm;
+        if (typeof parsed.adShortDaily !== 'number') parsed.adShortDaily = 80;
+        if (typeof parsed.adShortDays !== 'number') parsed.adShortDays = 7;
         return parsed;
       }
     }
@@ -673,7 +706,70 @@ function syncControlsFromState() {
   document.getElementById('ctrlDelay').value = String(STATE.delay);
   document.getElementById('ctrlAd').value = STATE.adDaily;
   document.getElementById('ctrlExpressMode').value = String(STATE.expressUnit);
+
+  const sd = (typeof STATE.adShortDays === 'number') ? STATE.adShortDays : 0;
+  const sa = (typeof STATE.adShortDaily === 'number') ? STATE.adShortDaily : STATE.adDaily;
+  const elShort = document.getElementById('ctrlAdShort');
+  if (elShort) elShort.value = sa;
+
+  const setCls = (id, on, cls='active') => {
+    const el = document.getElementById(id);
+    if (el) el.className = 'ad-pill' + (on ? ' ' + cls : '');
+  };
+  const isActive = (sd !== 0);
+  setCls('adPre0', isActive && sa === 0);
+  setCls('adPre80', isActive && sa === 80);
+  setCls('adPre180', isActive && sa === 180);
+  setCls('adPreNorm', !isActive, 'off-active');
+
+  setCls('adDay3', sd === 3);
+  setCls('adDay7', sd === 7);
+  setCls('adDay10', sd === 10);
+  setCls('adDay14', sd === 14);
+  setCls('adDayAll', sd < 0);
+
+  const hint = document.getElementById('adStageHint');
+  if (hint) {
+    if (sd === 0) {
+      hint.innerHTML = `未启用控量，全程按常规 <b>¥${STATE.adDaily}/天</b>`;
+    } else if (sd < 0) {
+      hint.innerHTML = `全程按 <b>¥${sa}/天</b> 测算（点击「恢复常规」切回 ¥${STATE.adDaily}）`;
+    } else {
+      const d1 = addDays(STATE.anchorDate, 1).slice(5).replace('-', '/');
+      const d2 = addDays(STATE.anchorDate, sd).slice(5).replace('-', '/');
+      const dRes = addDays(STATE.anchorDate, sd + 1).slice(5).replace('-', '/');
+      const save = Math.round((STATE.adDaily - sa) * sd);
+      const saveTxt = save > 0 ? `（少花 ¥${save.toLocaleString()}）` : (save < 0 ? `（多花 ¥${Math.abs(save).toLocaleString()}）` : '');
+      hint.innerHTML = `<b>${d1}–${d2}</b> 按 <b>¥${sa}/天</b>${saveTxt}，<b>${dRes}</b> 起自动恢复 ¥${STATE.adDaily}/天`;
+    }
+  }
 }
+
+window.setAdPreset = amt => {
+  if (amt === null) {
+    STATE.adShortDays = 0;
+  } else {
+    STATE.adShortDaily = amt;
+    if (!STATE.adShortDays) STATE.adShortDays = 7;
+  }
+  syncControlsFromState();
+  saveState();
+  renderAll();
+};
+window.setAdDays = days => {
+  STATE.adShortDays = days;
+  syncControlsFromState();
+  saveState();
+  renderAll();
+};
+window.onAdShortInput = () => {
+  const v = Math.max(0, parseFloat(document.getElementById('ctrlAdShort').value) || 0);
+  STATE.adShortDaily = v;
+  if (!STATE.adShortDays) STATE.adShortDays = 7;
+  syncControlsFromState();
+  saveState();
+  renderAll();
+};
 
 function applyPreset() {
   const p = document.getElementById('ctrlPreset').value;
@@ -701,6 +797,7 @@ function saveAndRender() {
   STATE.delay = parseInt(document.getElementById('ctrlDelay').value, 10) || 0;
   STATE.adDaily = Math.max(0, parseFloat(document.getElementById('ctrlAd').value) || 0);
   STATE.expressUnit = parseFloat(document.getElementById('ctrlExpressMode').value) || 0;
+  syncControlsFromState();
   saveState();
   renderAll();
 }
@@ -961,7 +1058,7 @@ function renderHero() {
         </div>
       </div>
       <div class="sum-foot">
-        <span>未排期池提醒（12/03）：淘宝待发6笔 ¥1,114 / 售后15笔 ¥4,836 / 超期2笔 ¥988 ｜ 抖店待发8笔 ¥3,688 / 售后3笔 ¥1,408 ｜ 小红书售后1笔 ¥470 ｜ 拼多多待发2笔 ¥984</span>
+        <span>未排期池提醒（12/07）：淘宝待发4笔 ¥1,266 / 售后16笔 ¥4,900 / 超期4笔 ¥2,435 ｜ 抖店待发5笔 ¥2,318 / 售后6笔 ¥2,746 / 超期1笔 ¥469 ｜ 拼多多售后2笔 ¥988</span>
       </div>
     </div>
   `;
@@ -972,6 +1069,8 @@ function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false) {
   const dailyGross = STATE.dailyGross;
   const netDaily = dailyGross * (1 - STATE.refundRate / 100);
   const adDaily = STATE.adDaily;
+  const adShortDays = (typeof STATE.adShortDays === 'number') ? STATE.adShortDays : 0;
+  const adShortDaily = (typeof STATE.adShortDaily === 'number') ? STATE.adShortDaily : adDaily;
   const expressUnit = STATE.expressUnit;
   const startDate = STATE.anchorDate;
   const channels = BASELINE.realistic.channels;
@@ -1041,7 +1140,12 @@ function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false) {
       }
     }
     const newSalesIn = Math.round((newTb + newDy + newRed) * 100) / 100;
-    const adOut = (idx >= 1) ? adDaily : 0;
+    let adOut = 0;
+    if (idx >= 1) {
+      if (adShortDays < 0) adOut = adShortDaily;
+      else if (adShortDays > 0 && idx <= adShortDays) adOut = adShortDaily;
+      else adOut = adDaily;
+    }
     // Express fee applies to GROSS shipped units (returned items still cost outbound shipping)
     const expOut = (expressUnit > 0 && idx >= 1 && dailyGross > 0) ? Math.round(dailyGross * expressUnit * 100) / 100 : 0;
     const fixOut = expMap[cur] || 0;
@@ -1626,6 +1730,8 @@ async function pullFromCloud(silent) {
     if (doc.state) {
       STATE = doc.state;
       if (!STATE.longTerm && BASELINE) STATE.longTerm = buildDefaultState().longTerm;
+      if (typeof STATE.adShortDaily !== 'number') STATE.adShortDaily = 80;
+      if (typeof STATE.adShortDays !== 'number') STATE.adShortDays = 7;
       saveState(true);
     } else if (BASELINE) {
       STATE = loadState();
