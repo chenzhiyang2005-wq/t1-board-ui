@@ -34,7 +34,7 @@
     background: var(--bg); color: var(--ink); line-height: 1.55;
     -webkit-font-smoothing: antialiased;
   }
-  .wrap { max-width: 1320px; margin: 0 auto; }
+  .wrap { max-width: 1580px; margin: 0 auto; }
   .num { font-variant-numeric: tabular-nums; font-family: "Segoe UI", "Roboto Mono", monospace; }
 
   /* Inline Editable */
@@ -120,6 +120,34 @@
   .grid-2 { display: grid; grid-template-columns: 1.12fr 0.88fr; gap: 20px; }
   .grid-2-eq { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
   @media (max-width: 960px) { .grid-2, .grid-2-eq { grid-template-columns: 1fr; } }
+
+  /* Sticky Right Sidebar Workspace (Cash & Collections Left | Pending Payments Right) */
+  .workspace-split {
+    display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 18px; align-items: start;
+  }
+  .workspace-split.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .workspace-split.sidebar-collapsed .ws-side { display: none; }
+  .ws-main { min-width: 0; }
+  .ws-side {
+    min-width: 0; position: sticky; top: 14px;
+    max-height: calc(100vh - 28px); overflow-y: auto;
+    scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent;
+  }
+  .ws-side::-webkit-scrollbar { width: 6px; }
+  .ws-side::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
+  .ws-side .card { padding: 16px 16px; margin-bottom: 0; border: 1px solid #dbe4f0; box-shadow: 0 4px 14px rgba(15,23,42,.05); }
+  .ws-side .card-head { margin-bottom: 10px; gap: 8px; }
+  .ws-side .card-title { font-size: 15px; }
+  .ws-side .card-desc { font-size: 11.5px; }
+  .ws-side .tab-btn { padding: 5px 9px; font-size: 12px; }
+  .ws-side table { font-size: 12px; }
+  .ws-side th, .ws-side td { padding: 7px 6px; }
+  @media (max-width: 1180px) {
+    .workspace-split { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .ws-side { position: static; max-height: none; overflow: visible; margin-bottom: 20px; }
+    .ws-side .card { padding: 20px 18px; }
+    #btnToggleSidebar { display: none; }
+  }
 
   /* Tabs inside Card 3 */
   .tabs {
@@ -362,6 +390,7 @@
     </div>
     <div class="badges">
       <span id="snapBadges" style="display:flex; flex-wrap:wrap; gap:6px;"></span>
+      <button id="btnToggleSidebar" class="btn ghost sm" onclick="togglePaySidebar()" title="展开或收起右侧待付款固定侧边栏">📌 收起侧栏</button>
       <button id="cloudSyncPill" class="btn ghost sm" onclick="onCloudPillClick()" title="点击立即从云端拉取最新，或配置云端同步密钥">☁️ 云端同步</button>
       <button class="btn danger-ghost sm" onclick="resetToBaseline()" title="撤销所有手工修改，恢复为最近一次导出的文件数据">恢复导出基线</button>
     </div>
@@ -369,6 +398,10 @@
 
   <!-- HERO: Top Public Bank Balance + Merged Collections Summary -->
   <div class="hero" id="heroSection"></div>
+
+  <!-- WORKSPACE SPLIT: Left (Daily Collections + Cash Curve) | Right Sticky Sidebar (Pending Payments + Batch Procurement) -->
+  <div class="workspace-split" id="workspaceSplit">
+    <div class="ws-main">
 
   <!-- SECTION 1: Daily Collections vs Daily Pending Outgoings -->
   <div class="card">
@@ -482,33 +515,36 @@
       <svg id="cashChart" class="chart" viewBox="0 0 1000 270"></svg>
     </div>
   </div>
+    </div><!-- /.ws-main -->
 
-  <!-- SECTION 3: Pending Payments (with Long-Term Queue Tab) & Monthly Fixed Step-up -->
-  <div class="grid-2">
+    <!-- STICKY SIDEBAR: Pending Payments & Procurement Ledger -->
+    <aside class="ws-side">
     <div class="card" id="cardPayManager">
       <div class="card-head">
         <div>
-          <h2 class="card-title">3. 待付款管理 &amp; 长期待支出池</h2>
-          <div class="card-desc" id="payTabDesc">切换标签分别管理「带日期排期」与「无日期大额谈账期池」</div>
+          <h2 class="card-title">📌 待付款 &amp; 采购侧边栏</h2>
+          <div class="card-desc" id="payTabDesc">边看左侧回款与现金，边调日期/核销/试算</div>
         </div>
         <div class="tabs">
           <button class="tab-btn active" id="tabBtnSched" onclick="switchPayTab('sched')">已排期</button>
           <button class="tab-btn" id="tabBtnBatch" onclick="switchPayTab('batch')">📦 采购账本</button>
-          <button class="tab-btn" id="tabBtnLong" onclick="switchPayTab('long')">长期待支出池</button>
+          <button class="tab-btn" id="tabBtnLong" onclick="switchPayTab('long')">长期待付</button>
         </div>
       </div>
 
       <!-- TAB 1: Scheduled Expenses -->
       <div id="paneSched">
+        <div class="tbl-wrap">
         <table>
-          <thead><tr><th style="width:30px;">启</th><th>到期日</th><th>事项名称</th><th class="r">金额(点改)</th><th style="width:26px;"></th></tr></thead>
+          <thead><tr><th style="width:26px;">启</th><th>到期日</th><th>事项名称</th><th class="r">金额</th><th style="width:52px;"></th></tr></thead>
           <tbody id="expTable"></tbody>
         </table>
-        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; padding-top:12px; border-top:1px dashed var(--line);">
-          <input type="date" id="newExpDate" value="2026-12-10">
-          <input type="text" id="newExpLabel" placeholder="新增带日期待付，如 物流月结" style="flex:1; min-width:130px;">
-          <input type="number" id="newExpAmt" placeholder="金额(元)" step="100" style="width:105px;">
-          <button class="btn sm" onclick="addExpense()">+ 加入排期</button>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; padding-top:10px; border-top:1px dashed var(--line);">
+          <input type="date" id="newExpDate" value="2026-12-10" style="width:124px;">
+          <input type="text" id="newExpLabel" placeholder="新增待付，如 物流月结" style="flex:1; min-width:110px;">
+          <input type="number" id="newExpAmt" placeholder="金额" step="100" style="width:82px;">
+          <button class="btn sm" onclick="addExpense()">+ 加入</button>
         </div>
       </div>
 
@@ -516,60 +552,64 @@
       <div id="paneBatch" style="display:none;">
         <div id="batchSummaryBox"></div>
         <div class="proc-sec-title">
-          <span>待付采购清单（点账期标签可切换 · 系统按晚2天压测算安全日）</span>
+          <span>待付采购清单（点账期可切 · 晚2天压测）</span>
           <span class="pill warn" id="batchUnpaidPill"></span>
         </div>
+        <div class="tbl-wrap">
         <table>
           <thead>
             <tr>
-              <th>物料 / 供应商（点改）</th>
-              <th style="width:76px;">账期</th>
-              <th class="r">待付金额</th>
-              <th>建议安全日</th>
-              <th style="width:94px;">操作</th>
+              <th>物料 / 供应商</th>
+              <th style="width:66px;">账期</th>
+              <th class="r">待付</th>
+              <th>安全日</th>
+              <th style="width:74px;">操作</th>
             </tr>
           </thead>
           <tbody id="batchUnpaidTable"></tbody>
         </table>
-        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; padding-top:10px; border-top:1px dashed var(--line);">
-          <input type="text" id="newBatchLabel" placeholder="新增待付采购项，如 XX厂定金" style="flex:1; min-width:140px;">
-          <select id="newBatchPool" style="width:98px;">
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; padding-top:10px; border-top:1px dashed var(--line);">
+          <input type="text" id="newBatchLabel" placeholder="新增待付采购项" style="flex:1; min-width:110px;">
+          <select id="newBatchPool" style="width:88px;">
             <option value="batch4">第4批主料</option>
             <option value="mold_asm">注塑/组装</option>
           </select>
-          <select id="newBatchTerm" style="width:86px;">
+          <select id="newBatchTerm" style="width:80px;">
             <option value="cash">现结/急</option>
             <option value="deposit">定金+尾款</option>
             <option value="credit">好谈账期</option>
           </select>
-          <input type="number" id="newBatchAmt" placeholder="金额(元)" step="100" style="width:96px;">
+          <input type="number" id="newBatchAmt" placeholder="金额" step="100" style="width:78px;">
           <button class="btn sm" onclick="addBatchUnpaid()">+ 加入</button>
         </div>
 
-        <div class="proc-sec-title" style="margin-top:16px;">
-          <span>注塑 &amp; 组装账期池（不占主料总预算）</span>
+        <div class="proc-sec-title" style="margin-top:14px;">
+          <span>注塑 &amp; 组装账期池（不占主料预算）</span>
           <span class="pill gray" id="moldAsmPill"></span>
         </div>
+        <div class="tbl-wrap">
         <table>
           <thead>
             <tr>
-              <th>项目（点改）</th>
-              <th style="width:76px;">账期</th>
+              <th>项目</th>
+              <th style="width:66px;">账期</th>
               <th class="r">金额</th>
-              <th>建议安全日</th>
-              <th style="width:94px;">操作</th>
+              <th>安全日</th>
+              <th style="width:74px;">操作</th>
             </tr>
           </thead>
           <tbody id="moldAsmTable"></tbody>
         </table>
+        </div>
 
-        <div class="proc-sec-title" style="margin-top:16px;">
-          <span>🏦 微众流水自动联动 · 本批已付采购明细</span>
+        <div class="proc-sec-title" style="margin-top:14px;">
+          <span>🏦 微众自动联动 · 本批已付明细</span>
           <button class="btn ghost xs" id="btnToggleWbPaid" onclick="toggleWebankPaidList()">收起明细</button>
         </div>
-        <div id="wbPaidWrap">
+        <div id="wbPaidWrap" class="tbl-wrap">
           <table>
-            <thead><tr><th>付款日</th><th>供应商 / 事项</th><th class="r">实付金额</th><th>来源</th></tr></thead>
+            <thead><tr><th>付款日</th><th>供应商 / 事项</th><th class="r">实付</th><th>来源</th></tr></thead>
             <tbody id="wbPaidTable"></tbody>
           </table>
         </div>
@@ -577,56 +617,61 @@
 
       <!-- TAB 3: Long-Term Unscheduled Queue with Auto Suggested Dates -->
       <div id="paneLong" style="display:none;">
-        <div style="font-size:12px; color:var(--muted); margin-bottom:10px; background:#f8fafc; padding:8px 10px; border-radius:8px; border:1px solid var(--line);">
-          按当前销量情景（<b id="ltScenarioTxt"></b>）＋ 90天滚动窗口（含每月发薪/AI/客服），<b>按顺序累计排队</b>反推每笔最早安全付款日（确保付完后最低点 ≥ 安全垫）；点 <b>排入</b> 一键转入已排期试算。
+        <div style="font-size:11.5px; color:var(--muted); margin-bottom:10px; background:#f8fafc; padding:8px 10px; border-radius:8px; border:1px solid var(--line);">
+          按当前情景（<b id="ltScenarioTxt"></b>）＋ 90天滚动窗口，<b>累计排队</b>反推最早安全付款日；点 <b>排入</b> 一键转入已排期试算。
         </div>
+        <div class="tbl-wrap">
         <table>
           <thead>
             <tr>
-              <th style="width:28px;">排</th>
-              <th>项目名称(点改)</th>
-              <th class="r">金额(点改)</th>
-              <th>系统建议时间</th>
-              <th style="width:94px;">操作</th>
+              <th style="width:24px;">排</th>
+              <th>项目(点改)</th>
+              <th class="r">金额</th>
+              <th>建议时间</th>
+              <th style="width:78px;">操作</th>
             </tr>
           </thead>
           <tbody id="longTable"></tbody>
         </table>
-        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; padding-top:12px; border-top:1px dashed var(--line);">
-          <input type="text" id="newLtLabel" placeholder="新增长期待支出，如 下一批备货/注塑款" style="flex:1; min-width:160px;">
-          <input type="number" id="newLtAmt" placeholder="金额(可留0待定)" step="500" style="width:130px;">
-          <button class="btn sm" onclick="addLongTerm()">+ 加入池子</button>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; padding-top:10px; border-top:1px dashed var(--line);">
+          <input type="text" id="newLtLabel" placeholder="新增长期待支出" style="flex:1; min-width:120px;">
+          <input type="number" id="newLtAmt" placeholder="金额" step="500" style="width:92px;">
+          <button class="btn sm" onclick="addLongTerm()">+ 加入</button>
         </div>
       </div>
 
       <!-- Member Advances (Always Visible Compact Footer) -->
-      <div style="margin-top:18px; padding-top:14px; border-top:1px solid var(--line);">
-        <div style="font-size:13px; font-weight:700; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">
-          <span>成员垫付待补拨（薄荷负余额 · 点金额可调）</span>
+      <div style="margin-top:14px; padding-top:12px; border-top:1px solid var(--line);">
+        <div style="font-size:12.5px; font-weight:700; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">
+          <span>成员垫付待补拨（薄荷负余额）</span>
           <span class="pill warn" id="advTotalPill"></span>
         </div>
+        <div class="tbl-wrap">
         <table>
-          <thead><tr><th>预算账户</th><th class="r">成员垫付额</th><th>快照日</th></tr></thead>
+          <thead><tr><th>预算账户</th><th class="r">垫付额</th><th>快照日</th></tr></thead>
           <tbody id="advTable"></tbody>
         </table>
-      </div>
-    </div>
-
-    <!-- Monthly Fixed Cost Step-up -->
-    <div class="card">
-      <div class="card-head">
-        <div>
-          <h2 class="card-title">4. 月度刚性支出跃升 &amp; 快递 2.2kg 成本分析</h2>
-          <div class="card-desc">点虚线数字可直接测算不同工资/投流/毛利下的月保本销量</div>
         </div>
       </div>
-      <div class="step-compare" id="stepCompareBox"></div>
-      <div class="tip-box">
-        <b>快递 2.2kg 财务结论（凤岗中通报价表）</b>：<br>
-        • T1 含包装 <b>2.2kg 落入 3kg 档</b>：主力 22 省市 <b>¥6.5/单</b>（东北/甘蒙宁青 ¥7.5、藏新 ¥45）。已预充 500 单（¥1,500，¥3/单），发 T1 时<b>每单月底需补 ¥3.5 超重差价</b>（500 单月结补约 ¥1,750–¥1,900）。<br>
-        • <b>降本抓手</b>：距离 2.0kg 仅差 <b>200g</b>！包装减重至 ≤2.0kg（或谈 2.2kg 一口价）可降至 <b>¥4.5/单</b>，每千单省 ¥2,000。<br>
-        • <b>防坑</b>：每月必核中通超重月结单（条款6：不回复默认同意乙方数据）；开票加 6% 先问外账是否划算。
+    </div>
+    </aside><!-- /.ws-side -->
+  </div><!-- /.workspace-split -->
+
+  <!-- SECTION 4: Monthly Fixed Cost Step-up (Full Width Below Workspace) -->
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2 class="card-title">3. 月度刚性支出跃升 &amp; 快递 2.2kg 成本分析</h2>
+        <div class="card-desc">点虚线数字可直接测算不同工资/投流/毛利下的月保本销量</div>
       </div>
+    </div>
+    <div class="step-compare" id="stepCompareBox"></div>
+    <div class="tip-box">
+      <b>快递 2.2kg 财务结论（凤岗中通报价表）</b>：<br>
+      • T1 含包装 <b>2.2kg 落入 3kg 档</b>：主力 22 省市 <b>¥6.5/单</b>（东北/甘蒙宁青 ¥7.5、藏新 ¥45）。已预充 500 单（¥1,500，¥3/单），发 T1 时<b>每单月底需补 ¥3.5 超重差价</b>（500 单月结补约 ¥1,750–¥1,900）。<br>
+      • <b>降本抓手</b>：距离 2.0kg 仅差 <b>200g</b>！包装减重至 ≤2.0kg（或谈 2.2kg 一口价）可降至 <b>¥4.5/单</b>，每千单省 ¥2,000。<br>
+      • <b>防坑</b>：每月必核中通超重月结单（条款6：不回复默认同意乙方数据）；开票加 6% 先问外账是否划算。
     </div>
   </div>
 
@@ -941,14 +986,34 @@ function switchPayTab(tab) {
   if (bPane) bPane.style.display = tab === 'batch' ? 'block' : 'none';
   document.getElementById('paneLong').style.display = tab === 'long' ? 'block' : 'none';
 }
+function setPaySidebar(collapsed) {
+  const ws = document.getElementById('workspaceSplit');
+  const btn = document.getElementById('btnToggleSidebar');
+  if (!ws) return;
+  ws.classList.toggle('sidebar-collapsed', !!collapsed);
+  if (btn) btn.textContent = collapsed ? '📌 展开待付侧栏' : '📌 收起侧栏';
+  try { localStorage.setItem('t1_board_sidebar_collapsed', collapsed ? '1' : '0'); } catch (e) {}
+}
+window.togglePaySidebar = () => {
+  const ws = document.getElementById('workspaceSplit');
+  if (!ws) return;
+  setPaySidebar(!ws.classList.contains('sidebar-collapsed'));
+};
 window.jumpToBatchTab = () => {
+  setPaySidebar(false);
   switchPayTab('batch');
-  document.getElementById('cardPayManager').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (window.innerWidth <= 1180) document.getElementById('cardPayManager').scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
 window.jumpToLongTab = () => {
+  setPaySidebar(false);
   switchPayTab('long');
-  document.getElementById('cardPayManager').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (window.innerWidth <= 1180) document.getElementById('cardPayManager').scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
+(function initPaySidebar() {
+  try {
+    if (localStorage.getItem('t1_board_sidebar_collapsed') === '1') setPaySidebar(true);
+  } catch (e) {}
+})();
 
 function getTodayStr() {
   const d = new Date();
