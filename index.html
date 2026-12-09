@@ -29,12 +29,12 @@
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; padding: 26px 24px 54px;
+    margin: 0; padding: 20px 14px 48px;
     font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei", "PingFang SC", sans-serif;
     background: var(--bg); color: var(--ink); line-height: 1.55;
     -webkit-font-smoothing: antialiased;
   }
-  .wrap { max-width: 1580px; margin: 0 auto; }
+  .wrap { max-width: 1640px; margin: 0 auto; }
   .num { font-variant-numeric: tabular-nums; font-family: "Segoe UI", "Roboto Mono", monospace; }
 
   /* Inline Editable */
@@ -123,29 +123,41 @@
 
   /* Sticky Right Sidebar Workspace (Cash & Collections Left | Pending Payments Right) */
   .workspace-split {
-    display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 18px; align-items: start;
+    display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 12px; align-items: start;
   }
   .workspace-split.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
   .workspace-split.sidebar-collapsed .ws-side { display: none; }
   .ws-main { min-width: 0; }
+  .ws-main .card { padding: 16px 16px; }
+  .ws-main table { font-size: 12px; }
+  .ws-main th, .ws-main td { padding: 7px 6px; }
+  .ws-main .tbl-wrap th:last-child,
+  .ws-main .tbl-wrap td:last-child {
+    position: sticky; right: 0; background: #fff;
+    box-shadow: -6px 0 10px -6px rgba(15,23,42,.16); z-index: 2;
+  }
+  .ws-main .tbl-wrap th:last-child { background: #f8fafc; z-index: 3; }
+  .ws-main .tbl-wrap tr.row-pay td:last-child { background: #fffbeb; }
+  .ws-main .tbl-wrap tr.row-danger td:last-child { background: #fef2f2; }
+  .ws-main .tbl-wrap tr.row-tot td:last-child { background: #f1f5f9; }
   .ws-side {
-    min-width: 0; position: sticky; top: 14px;
-    max-height: calc(100vh - 28px); overflow-y: auto;
+    min-width: 0; position: sticky; top: 12px;
+    max-height: calc(100vh - 24px); overflow-y: auto;
     scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent;
   }
-  .ws-side::-webkit-scrollbar { width: 6px; }
+  .ws-side::-webkit-scrollbar { width: 5px; }
   .ws-side::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 999px; }
-  .ws-side .card { padding: 16px 16px; margin-bottom: 0; border: 1px solid #dbe4f0; box-shadow: 0 4px 14px rgba(15,23,42,.05); }
-  .ws-side .card-head { margin-bottom: 10px; gap: 8px; }
-  .ws-side .card-title { font-size: 15px; }
-  .ws-side .card-desc { font-size: 11.5px; }
-  .ws-side .tab-btn { padding: 5px 9px; font-size: 12px; }
-  .ws-side table { font-size: 12px; }
-  .ws-side th, .ws-side td { padding: 7px 6px; }
-  @media (max-width: 1180px) {
+  .ws-side .card { padding: 13px 13px; margin-bottom: 0; border: 1px solid #dbe4f0; box-shadow: 0 4px 14px rgba(15,23,42,.05); }
+  .ws-side .card-head { margin-bottom: 8px; gap: 6px; }
+  .ws-side .card-title { font-size: 14px; }
+  .ws-side .card-desc { font-size: 11px; }
+  .ws-side .tab-btn { padding: 4px 8px; font-size: 11.5px; }
+  .ws-side table { font-size: 11.5px; }
+  .ws-side th, .ws-side td { padding: 6px 4px; }
+  @media (max-width: 1080px) {
     .workspace-split { grid-template-columns: minmax(0, 1fr); gap: 0; }
     .ws-side { position: static; max-height: none; overflow: visible; margin-bottom: 20px; }
-    .ws-side .card { padding: 20px 18px; }
+    .ws-side .card { padding: 18px 16px; }
     #btnToggleSidebar { display: none; }
   }
 
@@ -487,15 +499,15 @@
         <thead>
           <tr>
             <th>日期</th>
-            <th class="r">淘宝(可点改)</th>
-            <th class="r">抖店(可点改)</th>
-            <th class="r">小红书/拼多多</th>
-            <th class="r">回款小计</th>
+            <th class="r">淘宝</th>
+            <th class="r">抖店</th>
+            <th class="r">红/拼</th>
+            <th class="r">回款</th>
             <th>当日待付款（可改/加）</th>
-            <th class="r">待付金额</th>
-            <th class="r">投流＋快递</th>
-            <th class="r">当日净额</th>
-            <th class="r">预计公户余额</th>
+            <th class="r">待付</th>
+            <th class="r">投流+快递</th>
+            <th class="r">净额</th>
+            <th class="r">预计余额</th>
           </tr>
         </thead>
         <tbody id="dailyCompareBody"></tbody>
@@ -536,7 +548,7 @@
       <div id="paneSched">
         <div class="tbl-wrap">
         <table>
-          <thead><tr><th style="width:26px;">启</th><th>到期日</th><th>事项名称</th><th class="r">金额</th><th style="width:52px;"></th></tr></thead>
+          <thead><tr><th style="width:22px;">启</th><th>事项 / 到期日</th><th class="r">金额</th></tr></thead>
           <tbody id="expTable"></tbody>
         </table>
         </div>
@@ -1672,24 +1684,24 @@ function renderExpensesAndLongTerm() {
   document.getElementById('tabBtnSched').textContent = `已排期 (${schedCnt})`;
   document.getElementById('tabBtnLong').textContent = `长期待支出池 (${ltCnt})`;
 
-  // Tab 1: Scheduled
+  // Tab 1: Scheduled (compact stacked rows for slim sidebar)
   const today = getTodayStr();
   document.getElementById('expTable').innerHTML = STATE.expenses.map((e, idx) => {
     const overdue = e.enabled && e.date < today;
-    const odBadge = overdue ? ' <span style="background:#fef3c7;color:#b45309;font-size:10.5px;padding:1px 5px;border-radius:4px;font-weight:600;">逾期未付·顺延今日</span>' : '';
+    const odBadge = overdue ? ' <span style="background:#fef3c7;color:#b45309;font-size:10px;padding:0 4px;border-radius:3px;font-weight:600;">逾期</span>' : '';
     return `<tr style="${e.enabled?'':'opacity:.45;'}">
-      <td><input type="checkbox" ${e.enabled?'checked':''} onchange="toggleExp(${idx}, this.checked)"></td>
-      <td class="num" style="white-space:nowrap;">
-        <span class="ed" onclick="editExpField(this, ${idx}, 'date', 'date')" title="点击修改日期">${e.date}</span>
-        <button class="ord-btn" onclick="shiftExpDate(${idx}, -1)" title="提前1天">-1</button>
-        <button class="ord-btn" onclick="shiftExpDate(${idx}, 1)" title="延后1天">+1</button>
+      <td style="vertical-align:top;padding-top:8px;"><input type="checkbox" ${e.enabled?'checked':''} onchange="toggleExp(${idx}, this.checked)"></td>
+      <td>
+        <div style="font-weight:600;line-height:1.35;"><span class="ed" onclick="editExpField(this, ${idx}, 'label', 'text')" title="点击修改名称">${e.label}</span>${odBadge}</div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:3px;">
+          <span class="ed num" style="font-size:11px;color:var(--muted);" onclick="editExpField(this, ${idx}, 'date', 'date')" title="点击修改日期">${e.date.slice(5)}</span>
+          <button class="ord-btn" onclick="shiftExpDate(${idx}, -1)" title="提前1天">-1天</button>
+          <button class="ord-btn" onclick="shiftExpDate(${idx}, 1)" title="延后1天">+1天</button>
+          <button class="btn" style="padding:1px 6px;font-size:10.5px;background:#059669;border-color:#059669;" onclick="markExpPaid(${idx})" title="标记已付并核销">✓已付</button>
+          <button class="del-x" onclick="deleteExp(${idx})" title="删除">×</button>
+        </div>
       </td>
-      <td><span class="ed" onclick="editExpField(this, ${idx}, 'label', 'text')" title="点击修改名称">${e.label}</span>${odBadge}</td>
-      <td class="r num"><b><span class="ed" onclick="editExpField(this, ${idx}, 'amount', 'number')" title="点击修改金额">${fmt(e.amount)}</span></b></td>
-      <td style="white-space:nowrap;">
-        <button class="btn" style="padding:2px 7px;font-size:11px;background:#059669;" onclick="markExpPaid(${idx})" title="标记已付并核销">✓ 已付</button>
-        <button class="del-x" onclick="deleteExp(${idx})" title="删除">×</button>
-      </td>
+      <td class="r num" style="vertical-align:top;padding-top:8px;white-space:nowrap;"><b><span class="ed" onclick="editExpField(this, ${idx}, 'amount', 'number')" title="点击修改金额">${fmt(e.amount)}</span></b></td>
     </tr>`;
   }).join('');
 
