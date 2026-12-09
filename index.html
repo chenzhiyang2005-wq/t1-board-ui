@@ -750,7 +750,7 @@ function buildDefaultState() {
   const pn = s.by_plat_net || {};
   const subTxt = (unit) => `10/31起净发 ${s.net_units}台（淘${pn['淘宝']||0}/抖${pn['抖店']||0}/红${pn['小红书']||0}）× ¥${unit}｜总发${s.gross_units}台`;
   return {
-    baseSnap: BASELINE.collections.snap_date + '|' + BASELINE.db.anchor.date + '|' + s.net_units + '|v7.1',
+    baseSnap: BASELINE.collections.snap_date + '|' + BASELINE.db.anchor.date + '|' + s.net_units + '|v7.2',
     bankBalance: BASELINE.db.anchor.balance,
     anchorDate: BASELINE.db.anchor.date,
     safetyFloor: 5000,
@@ -791,7 +791,7 @@ function loadState() {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      const expectedSnap = BASELINE.collections.snap_date + '|' + BASELINE.db.anchor.date + '|' + BASELINE.t1_shipped.net_units + '|v7.1';
+      const expectedSnap = BASELINE.collections.snap_date + '|' + BASELINE.db.anchor.date + '|' + BASELINE.t1_shipped.net_units + '|v7.2';
       if (parsed && parsed.baseSnap === expectedSnap) {
         if (!parsed.longTerm) parsed.longTerm = buildDefaultState().longTerm;
         if (typeof parsed.adShortDaily !== 'number') parsed.adShortDaily = 80;
