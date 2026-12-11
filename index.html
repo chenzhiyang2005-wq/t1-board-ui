@@ -316,6 +316,11 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     padding-top: 9px; border-top: 1px dashed #cbd5e1; font-size: 12px;
   }
+  .swap-pill {
+    width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+    background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 8px;
+    padding: 6px 10px; font-size: 12px; margin-top: 2px;
+  }
   .trial-res { font-size: 12px; font-weight: 600; flex: 1; min-width: 200px; }
 
   /* Batch Procurement Tab */
@@ -1331,7 +1336,7 @@ function renderHero() {
   `;
 }
 
-function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false, delayOverride=null, zeroSalesOverride=false, excludeExpId=null) {
+function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false, delayOverride=null, zeroSalesOverride=false, excludeExpIds=null) {
   const delay = (delayOverride !== null && delayOverride !== undefined) ? delayOverride : STATE.delay;
   const dailyGross = zeroSalesOverride ? 0 : STATE.dailyGross;
   const netDaily = dailyGross * (1 - STATE.refundRate / 100);
@@ -1362,9 +1367,10 @@ function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false, delayO
   const expItems = {};
   const today = getTodayStr();
   const rollDate = today > startDate ? today : startDate;
+  const exclSet = Array.isArray(excludeExpIds) ? new Set(excludeExpIds.filter(Boolean)) : (excludeExpIds ? new Set([excludeExpIds]) : null);
   STATE.expenses.forEach((e, idx) => {
     if (!e.enabled) return;
-    if (excludeExpId && e.id === excludeExpId) return;
+    if (exclSet && exclSet.has(e.id)) return;
     const isOverdue = e.date < rollDate;
     const effDate = isOverdue ? rollDate : e.date;
     if (effDate < startDate || effDate > horizonEnd) return;
@@ -1942,6 +1948,9 @@ let wbPaidExpanded = true;
 let lastTrialSource = '';
 let lastTrialAmount = '';
 let lastTrialDate = '';
+let swapTrialOpen = false;
+let lastSwapExpId = '';
+let lastSwapDate = '';
 
 function suffixMinAboveFloor(pts, fromDate, floor) {
   let minGap = Infinity;
@@ -1955,12 +1964,15 @@ function suffixMinAboveFloor(pts, fromDate, floor) {
   return { amt: Math.max(0, Math.floor(minGap)), minDate };
 }
 
-function findEarliestSafeDateForAmount(amt, delayVal, horizonEnd='2027-01-20', excludeExpId=null) {
-  const pts = computeCurve(horizonEnd, false, delayVal, true, excludeExpId);
+function findEarliestSafeDateForAmount(amt, delayVal, horizonEnd='2027-01-20', excludeExpIds=null, extraOutflow=null) {
+  const pts = computeCurve(horizonEnd, false, delayVal, true, excludeExpIds);
   const floor = STATE.safetyFloor;
   const today = getTodayStr();
   const baseStart = today > STATE.anchorDate ? today : STATE.anchorDate;
-  const list = pts.filter(p => p.date >= baseStart);
+  const list = pts.filter(p => p.date >= baseStart).map(p => ({
+    date: p.date,
+    bal: (extraOutflow && p.date >= extraOutflow.date) ? (p.bal - extraOutflow.amount) : p.bal,
+  }));
   if (!list.length) return { date: null, minAfter: 0 };
   // Suffix min balance for O(N) scan
   const suf = new Array(list.length);
@@ -2003,8 +2015,8 @@ function renderProcurementQuota() {
 
   // Build dropdown options: existing scheduled expenses + unscheduled procurement items
   const shortTxt = s => (s || '').replace(/（.*?）/g, '').slice(0, 14);
-  const expOpts = (STATE.expenses || [])
-    .filter(e => e.enabled && e.amount > 0)
+  const activeExps = (STATE.expenses || []).filter(e => e.enabled && e.amount > 0);
+  const expOpts = activeExps
     .map(e => `<option value="exp:${e.id}" ${lastTrialSource === 'exp:' + e.id ? 'selected' : ''}>${e.date.slice(5)} · ${shortTxt(e.label)} (${fmt(e.amount)})</option>`)
     .join('');
   const bpOpts = (STATE.batchUnpaid || [])
@@ -2012,6 +2024,14 @@ function renderProcurementQuota() {
     .map(x => `<option value="bp:${x.id}" ${lastTrialSource === 'bp:' + x.id ? 'selected' : ''}>${shortTxt(x.label)} (${fmt(x.amount)})</option>`)
     .join('');
   const curDateVal = (lastTrialDate && lastTrialDate >= baseStart) ? lastTrialDate : baseStart;
+
+  const primaryExpId = lastTrialSource.startsWith('exp:') ? lastTrialSource.slice(4) : '';
+  if (lastSwapExpId && lastSwapExpId === primaryExpId) { lastSwapExpId = ''; lastSwapDate = ''; }
+  const swapOpts = activeExps
+    .filter(e => e.id !== primaryExpId)
+    .map(e => `<option value="${e.id}" ${lastSwapExpId === e.id ? 'selected' : ''}>${e.date.slice(5)} · ${shortTxt(e.label)} (${fmt(e.amount)})</option>`)
+    .join('');
+  const curSwapDateVal = (lastSwapDate && lastSwapDate >= baseStart) ? lastSwapDate : addDays(baseStart, 3);
 
   box.innerHTML = `
     <div class="quota-head">
@@ -2037,19 +2057,64 @@ function renderProcurementQuota() {
     </div>
     <div class="trial-row">
       <span>⚡ <b>打款试算</b>：</span>
-      <select id="quickTrialSource" onchange="onTrialSourceChange()" style="max-width:240px; padding:4px 8px; border:1px solid #cbd5e1; border-radius:7px; font-size:12px; background:#fff; color:var(--ink);">
+      <select id="quickTrialSource" onchange="onTrialSourceChange()" style="max-width:230px; padding:4px 8px; border:1px solid #cbd5e1; border-radius:7px; font-size:12px; background:#fff; color:var(--ink);">
         <option value="">✨ 新建临时打款（手动输金额）</option>
         ${expOpts ? `<optgroup label="📅 已有待付款（提前/改期试算，不重复扣）">${expOpts}</optgroup>` : ''}
         ${bpOpts ? `<optgroup label="📦 采购账本未排期（试算排入）">${bpOpts}</optgroup>` : ''}
       </select>
-      <input type="number" id="quickTrialInput" value="${lastTrialAmount}" placeholder="金额如 4940" step="500" style="width:108px; padding:4px 8px;" onkeydown="if(event.key==='Enter') runQuickTrial()">
+      <input type="number" id="quickTrialInput" value="${lastTrialAmount}" placeholder="金额如 4940" step="500" style="width:104px; padding:4px 8px;" onkeydown="if(event.key==='Enter') runQuickTrial()">
       <input type="date" id="quickTrialDate" value="${curDateVal}" min="${baseStart}" max="2026-12-31" onchange="lastTrialDate=this.value; if(document.getElementById('quickTrialInput').value) runQuickTrial(true);" style="padding:3px 6px; border:1px solid #cbd5e1; border-radius:7px; font-size:12px; background:#fff; color:var(--ink);" title="选择拟提前/挪到的打款日期（默认今天）">
       <button class="btn sm" onclick="runQuickTrial()">测能不能付</button>
+      <button class="btn ghost xs" onclick="toggleSwapTrial()" title="顺带把另一笔已有待付款延后或互换日期一起测" style="${swapTrialOpen ? 'background:#e0f2fe; border-color:#38bdf8; color:#0369a1;' : ''}">⇄ 互换/推迟</button>
+      ${swapTrialOpen ? `
+        <div class="swap-pill" id="swapTrialRow">
+          <span>⇄ 同时把</span>
+          <select id="swapExpSelect" onchange="onSwapExpChange()" style="max-width:230px; padding:3px 7px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; background:#fff; color:var(--ink);">
+            <option value="">选择另 1 笔已有待付款…</option>
+            ${swapOpts}
+          </select>
+          <span>挪到</span>
+          <input type="date" id="swapExpDate" value="${curSwapDateVal}" min="${baseStart}" max="2026-12-31" onchange="lastSwapDate=this.value; if(document.getElementById('quickTrialInput').value) runQuickTrial(true);" style="padding:2px 6px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; background:#fff; color:var(--ink);">
+          <button class="btn ghost xs" onclick="toggleSwapTrial(false)" title="收起">×</button>
+        </div>
+      ` : ''}
       <div id="quickTrialRes" class="trial-res"></div>
     </div>
   `;
   if (lastTrialAmount !== '') runQuickTrial(true);
 }
+
+window.toggleSwapTrial = (forceVal) => {
+  swapTrialOpen = (typeof forceVal === 'boolean') ? forceVal : !swapTrialOpen;
+  if (!swapTrialOpen) { lastSwapExpId = ''; lastSwapDate = ''; }
+  renderProcurementQuota();
+};
+
+window.onSwapExpChange = () => {
+  const sel = document.getElementById('swapExpSelect');
+  const dtEl = document.getElementById('swapExpDate');
+  if (!sel) return;
+  lastSwapExpId = sel.value;
+  const today = getTodayStr();
+  const baseStart = today > STATE.anchorDate ? today : STATE.anchorDate;
+  if (lastSwapExpId) {
+    // Smart default: if primary is an existing expense with a later/different date, auto-swap to primary's original date!
+    let autoDt = '';
+    if (lastTrialSource.startsWith('exp:')) {
+      const pExp = (STATE.expenses || []).find(x => x.id === lastTrialSource.slice(4));
+      if (pExp && pExp.date >= baseStart) autoDt = pExp.date;
+    }
+    if (!autoDt) {
+      const sExp = (STATE.expenses || []).find(x => x.id === lastSwapExpId);
+      const base = (sExp && sExp.date >= baseStart) ? sExp.date : baseStart;
+      autoDt = addDays(base, 3);
+      if (autoDt > '2026-12-31') autoDt = '2026-12-31';
+    }
+    lastSwapDate = autoDt;
+    if (dtEl) dtEl.value = autoDt;
+  }
+  if (document.getElementById('quickTrialInput')?.value) runQuickTrial(true);
+};
 
 window.onTrialSourceChange = () => {
   const sel = document.getElementById('quickTrialSource');
@@ -2064,19 +2129,21 @@ window.onTrialSourceChange = () => {
     const id = val.slice(4);
     const e = (STATE.expenses || []).find(x => x.id === id);
     if (e) {
-      inp.value = e.amount;
       lastTrialAmount = String(e.amount);
-      if (dtEl) { dtEl.value = baseStart; lastTrialDate = baseStart; }
-      runQuickTrial(true);
+      lastTrialDate = baseStart;
+      if (lastSwapExpId === id) { lastSwapExpId = ''; lastSwapDate = ''; }
+      else if (swapTrialOpen && lastSwapExpId && e.date >= baseStart) { lastSwapDate = e.date; }
+      renderProcurementQuota();
+      return;
     }
   } else if (val.startsWith('bp:')) {
     const id = val.slice(3);
     const b = (STATE.batchUnpaid || []).find(x => x.id === id);
     if (b) {
-      inp.value = b.amount;
       lastTrialAmount = String(b.amount);
-      if (dtEl) { dtEl.value = baseStart; lastTrialDate = baseStart; }
-      runQuickTrial(true);
+      lastTrialDate = baseStart;
+      renderProcurementQuota();
+      return;
     }
   } else {
     inp.value = '';
@@ -2108,48 +2175,104 @@ window.runQuickTrial = (silentEmpty) => {
   lastTrialDate = targetDate;
   const targetLbl = targetDate === baseStart ? '今天' : targetDate.slice(5);
 
-  let excludeExpId = null;
+  const excludeIds = [];
   let origExp = null;
   if (src.startsWith('exp:')) {
-    excludeExpId = src.slice(4);
-    origExp = (STATE.expenses || []).find(x => x.id === excludeExpId) || null;
+    const eid = src.slice(4);
+    origExp = (STATE.expenses || []).find(x => x.id === eid) || null;
+    if (origExp) excludeIds.push(origExp.id);
   }
-  const moveNote = origExp ? `（原排 ${origExp.date.slice(5)} 挪至 ${targetLbl}，不重复扣）` : '';
-  const actVerb = origExp ? '⚡ 改期到' : '+ 排入';
+
+  // Optional 2nd swapped/deferred expense
+  let swapExp = null;
+  let swapTargetDate = '';
+  if (swapTrialOpen) {
+    const sSel = document.getElementById('swapExpSelect');
+    const sDt = document.getElementById('swapExpDate');
+    const sid = sSel ? sSel.value : lastSwapExpId;
+    if (sid && sid !== (origExp ? origExp.id : '')) {
+      swapExp = (STATE.expenses || []).find(x => x.id === sid) || null;
+      if (swapExp) {
+        excludeIds.push(swapExp.id);
+        swapTargetDate = (sDt && sDt.value && sDt.value >= baseStart) ? sDt.value : (lastSwapDate || addDays(baseStart, 3));
+        lastSwapExpId = sid;
+        lastSwapDate = swapTargetDate;
+      }
+    }
+  }
 
   const floor = STATE.safetyFloor;
-  const r2 = findEarliestSafeDateForAmount(amt, 2, '2026-12-31', excludeExpId);
-  const r0 = findEarliestSafeDateForAmount(amt, 0, '2026-12-31', excludeExpId);
-  const pts2 = computeCurve('2026-12-31', false, 2, true, excludeExpId);
-  const pts0 = computeCurve('2026-12-31', false, 0, true, excludeExpId);
-  let minTarget2 = Infinity, minTarget0 = Infinity;
-  for (const p of pts2) { if (p.date >= targetDate && p.bal - amt < minTarget2) minTarget2 = p.bal - amt; }
-  for (const p of pts0) { if (p.date >= targetDate && p.bal - amt < minTarget0) minTarget0 = p.bal - amt; }
+  const extraB = swapExp ? { date: swapTargetDate, amount: swapExp.amount } : null;
+  const r2 = findEarliestSafeDateForAmount(amt, 2, '2026-12-31', excludeIds, extraB);
+  const r0 = findEarliestSafeDateForAmount(amt, 0, '2026-12-31', excludeIds, extraB);
+  const pts2 = computeCurve('2026-12-31', false, 2, true, excludeIds);
+  const pts0 = computeCurve('2026-12-31', false, 0, true, excludeIds);
+
+  const scanStart = swapExp ? (targetDate < swapTargetDate ? targetDate : swapTargetDate) : targetDate;
+  let minTarget2 = Infinity, minDate2 = scanStart;
+  let minTarget0 = Infinity;
+  for (const p of pts2) {
+    if (p.date < scanStart) continue;
+    const b = p.bal - (p.date >= targetDate ? amt : 0) - (swapExp && p.date >= swapTargetDate ? swapExp.amount : 0);
+    if (b < minTarget2) { minTarget2 = b; minDate2 = p.date; }
+  }
+  for (const p of pts0) {
+    if (p.date < scanStart) continue;
+    const b = p.bal - (p.date >= targetDate ? amt : 0) - (swapExp && p.date >= swapTargetDate ? swapExp.amount : 0);
+    if (b < minTarget0) minTarget0 = b;
+  }
   minTarget2 = minTarget2 === Infinity ? 0 : Math.round(minTarget2 * 100) / 100;
   minTarget0 = minTarget0 === Infinity ? 0 : Math.round(minTarget0 * 100) / 100;
+
+  if (swapExp) {
+    const swapLbl = swapTargetDate === baseStart ? '今天' : swapTargetDate.slice(5);
+    const swapName = (swapExp.label || '').replace(/（.*?）/g, '').slice(0, 8);
+    const comboNote = `（含把「${swapName}」挪到 ${swapLbl}，均不重复扣）`;
+    if (minTarget2 >= floor) {
+      resEl.innerHTML = `<span style="color:var(--ok);">✅ 对调后安全！</span>${comboNote} 就算回款晚2天，最低余额仍有 <b class="num">${fmt(minTarget2)}</b>（不延迟最低 ${fmt(minTarget0)}）<button class="btn ghost xs" style="margin-left:6px;" onclick="applyQuickTrial(lastTrialSource, ${amt}, '${targetDate}', lastSwapExpId, '${swapTargetDate}')">⚡ 一键应用两笔改期</button>`;
+    } else if (r2.date) {
+      const noDelayHint = (minTarget0 >= floor) ? `；若回款不延迟可付（最低 ${fmt(minTarget0)}）` : (r0.date && r0.date < r2.date ? `；回款不延迟最早 ${r0.date.slice(5)}` : '');
+      resEl.innerHTML = `<span style="color:var(--danger);">⚠️ 对调后（若回款晚2天）在 ${minDate2.slice(5)} 最低掉至 ${fmt(minTarget2)} 破红线！</span>${comboNote} 建议主款改到 <b style="color:var(--primary);">${r2.date.slice(5)}</b>（最低 ${fmt(r2.minAfter)} ✅${noDelayHint}）<button class="btn ghost xs" style="margin-left:6px;" onclick="applyQuickTrial(lastTrialSource, ${amt}, '${r2.date}', lastSwapExpId, '${swapTargetDate}')">⚡ 应用改期（${r2.date.slice(5)}＋${swapLbl}）</button>`;
+    } else {
+      resEl.innerHTML = `<span style="color:var(--danger);">🚫 对调后（若回款晚2天）最低掉至 ${fmt(minTarget2)} 破红线</span>${comboNote}${minTarget0 >= floor ? `（若回款不延迟最低 ${fmt(minTarget0)} 尚可守住）` : '，建议把第2笔再往后推几天或分批付。'}`;
+    }
+    return;
+  }
+
+  const moveNote = origExp ? `（原排 ${origExp.date.slice(5)} 挪至 ${targetLbl}，不重复扣）` : '';
+  const actVerb = origExp ? '⚡ 改期到' : '+ 排入';
 
   if (minTarget2 >= floor) {
     resEl.innerHTML = `<span style="color:var(--ok);">✅ ${targetLbl}就能安全付！</span>${moveNote} 付完就算回款晚2天，最低余额仍有 <b class="num">${fmt(minTarget2)}</b> <button class="btn ghost xs" style="margin-left:6px;" onclick="applyQuickTrial(lastTrialSource, ${amt}, '${targetDate}')">${actVerb} ${targetLbl}</button>`;
   } else if (r2.date) {
-    const noDelayHint = (minTarget0 >= floor) ? `；不延迟回款 ${targetLbl} 可付（最低 ${fmt(minTarget0)}）` : (r0.date && r0.date < r2.date ? `；不延迟最早 ${r0.date.slice(5)}` : '');
-    resEl.innerHTML = `<span style="color:var(--danger);">⚠️ ${targetLbl}付（若晚2天）最低掉至 ${fmt(minTarget2)} 破红线！</span>${moveNote} 建议改到 <b style="color:var(--primary);">${r2.date.slice(5)}</b> 付（最低 ${fmt(r2.minAfter)} ✅${noDelayHint}）<button class="btn ghost xs" style="margin-left:6px;" onclick="applyQuickTrial(lastTrialSource, ${amt}, '${r2.date}')">${actVerb} ${r2.date.slice(5)}</button>`;
+    const noDelayHint = (minTarget0 >= floor) ? `；若回款不延迟 ${targetLbl} 可付（最低 ${fmt(minTarget0)}）` : (r0.date && r0.date < r2.date ? `；回款不延迟最早 ${r0.date.slice(5)}` : '');
+    resEl.innerHTML = `<span style="color:var(--danger);">⚠️ ${targetLbl}付（若回款晚2天）最低掉至 ${fmt(minTarget2)} 破红线！</span>${moveNote} 建议改到 <b style="color:var(--primary);">${r2.date.slice(5)}</b> 付（最低 ${fmt(r2.minAfter)} ✅${noDelayHint}）<button class="btn ghost xs" style="margin-left:6px;" onclick="applyQuickTrial(lastTrialSource, ${amt}, '${r2.date}')">${actVerb} ${r2.date.slice(5)}</button>`;
   } else {
     resEl.innerHTML = `<span style="color:var(--danger);">🚫 仅靠12月已排期回款，${targetLbl}付 ${fmt(amt)} 会击穿安全红线（最低 ${fmt(minTarget2)}）${moveNote}，需谈账期压到月底新单回款后或分批付。</span>`;
   }
 };
 
-window.applyQuickTrial = (src, amt, dt) => {
+window.applyQuickTrial = (src, amt, dt, swapId, swapDt) => {
+  let changedNotes = [];
+  if (swapId && swapDt) {
+    const se = (STATE.expenses || []).find(x => x.id === swapId);
+    if (se) {
+      se.date = swapDt;
+      changedNotes.push(`「${(se.label || '').slice(0,10)}」→${swapDt.slice(5)}`);
+    }
+  }
   if (src && src.startsWith('exp:')) {
     const id = src.slice(4);
     const e = (STATE.expenses || []).find(x => x.id === id);
     if (!e) return;
-    const oldDt = e.date;
     e.date = dt;
     e.amount = amt;
+    changedNotes.unshift(`「${(e.label || '').slice(0,10)}」→${dt.slice(5)}`);
     STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
     lastTrialSource = ''; lastTrialAmount = ''; lastTrialDate = '';
+    swapTrialOpen = false; lastSwapExpId = ''; lastSwapDate = '';
     saveState(); renderAll();
-    showToast(`已将「${e.label.slice(0,12)}」从 ${oldDt.slice(5)} 改期至 ${dt.slice(5)}`);
+    showToast(`已改期：${changedNotes.join('，')}`);
     return;
   }
   if (src && src.startsWith('bp:')) {
@@ -2160,22 +2283,27 @@ window.applyQuickTrial = (src, amt, dt) => {
       STATE.expenses.push({ id: 'bp_' + Date.now(), date: dt, label: item.label, amount: amt, kind: 'custom', conditional: false, enabled: true });
       STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
       STATE.batchUnpaid.splice(idx, 1);
+      changedNotes.unshift(`排入${dt.slice(5)}`);
       lastTrialSource = ''; lastTrialAmount = ''; lastTrialDate = '';
+      swapTrialOpen = false; lastSwapExpId = ''; lastSwapDate = '';
       saveState(); renderAll();
-      showToast(`已从采购账本排入 ${dt.slice(5)} 待付款`);
+      showToast(`已应用：${changedNotes.join('，')}`);
       return;
     }
   }
-  quickScheduleTrial(amt, dt);
+  quickScheduleTrial(amt, dt, changedNotes);
 };
 
-window.quickScheduleTrial = (amt, dt) => {
+window.quickScheduleTrial = (amt, dt, extraNotes) => {
   const label = prompt(`将试算款项（${fmt(amt)}）排入 ${dt}，请输入供应商/事由：`, '临时采购款');
   if (!label) return;
   STATE.expenses.push({ id: 'trial_' + Date.now(), date: dt, label: label.trim(), amount: amt, kind: 'custom', conditional: false, enabled: true });
   STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
   lastTrialSource = ''; lastTrialAmount = ''; lastTrialDate = '';
-  saveState(); renderAll(); showToast(`已排入 ${dt} 待付款`);
+  swapTrialOpen = false; lastSwapExpId = ''; lastSwapDate = '';
+  saveState(); renderAll();
+  const tail = (extraNotes && extraNotes.length) ? `，同步 ${extraNotes.join('，')}` : '';
+  showToast(`已排入 ${dt} 待付款${tail}`);
 };
 
 const TERM_META = {
