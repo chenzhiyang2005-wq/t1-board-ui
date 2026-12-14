@@ -409,7 +409,7 @@
       <span id="snapBadges" style="display:flex; flex-wrap:wrap; gap:6px;"></span>
       <button id="btnToggleSidebar" class="btn ghost sm" onclick="togglePaySidebar()" title="展开或收起右侧待付款固定侧边栏">📌 收起侧栏</button>
       <button id="cloudSyncPill" class="btn ghost sm" onclick="onCloudPillClick()" title="点击立即从云端拉取最新，或配置云端同步密钥">☁️ 云端同步</button>
-      <button class="btn danger-ghost sm" onclick="resetToBaseline()" title="撤销所有手工修改，恢复为最近一次导出的文件数据">恢复导出基线</button>
+      <button class="btn danger-ghost sm" onclick="resetToBaseline()" title="恢复试算设置，保留余额和付款记录">恢复导出基线</button>
     </div>
   </div>
 
@@ -525,7 +525,7 @@
     <div class="card-head">
       <div>
         <h2 class="card-title">2. 现金流安全垫走势图（11/30 → 01/20）</h2>
-        <div class="card-desc">与上方可编辑数据实时联动；红线为当前安全垫，橙点为待付款日。</div>
+        <div class="card-desc">灰色虚线为仅已排期回款，投流、快递和待付款与主线同口径。橙点为待付款日。</div>
       </div>
     </div>
     <div class="chart-box">
@@ -735,6 +735,15 @@
 </div>
 <div class="tooltip" id="tooltip"></div>
 <div class="toast" id="toast"></div>
+<dialog id="paidDialog" style="border:1px solid #cbd5e1;border-radius:14px;max-width:calc(100% - 32px);color:var(--ink);">
+  <h2 style="font-size:16px;margin:0;">付款核销</h2>
+  <p></p>
+  <form method="dialog" style="display:flex;gap:8px;flex-wrap:wrap;">
+    <button class="btn ghost" value="back" autofocus>返回不改动</button>
+    <button class="btn ghost" value="included">已付、余额已含</button>
+    <button class="btn primary" value="deduct">已付并扣余额</button>
+  </form>
+</dialog>
 
 <script>
 let BASELINE = null;
@@ -749,16 +758,24 @@ let cloudSha = null;
 let cloudPushTimer = null;
 let cloudLastUpdatedAt = 0;
 
+const SAFETY_FLOOR = 5000;
+const RETIRED_LONG_TERM_IDS = new Set(['lt_asm', 'lt_mold']);
+const SYNC_BASE_KEY = 't1_finance_cloud_base_v2';
+let cloudBaseState = null;
+let cloudBusy = false;
+
+const newItemId = prefix => prefix + (globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2));
+const copy = value => JSON.parse(JSON.stringify(value));
+const rowsBy = (rows, field = 'id') => new Map((rows || []).map(row => [String(row[field]), row]));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
 function buildDefaultState() {
-  const s = BASELINE.t1_shipped;
   const rb = BASELINE.realistic;
-  const pn = s.by_plat_net || {};
-  const subTxt = (unit) => `10/31起净发 ${s.net_units}台（淘${pn['淘宝']||0}/抖${pn['抖店']||0}/红${pn['小红书']||0}）× ¥${unit}｜总发${s.gross_units}台`;
   return {
-    baseSnap: BASELINE.collections.snap_date + '|' + BASELINE.db.anchor.date + '|' + s.net_units + '|v7.2',
+    baseSnap: BASELINE.collections.snap_date + '|' + BASELINE.db.anchor.date + '|' + BASELINE.t1_shipped.net_units + '|v7.2',
     bankBalance: BASELINE.db.anchor.balance,
     anchorDate: BASELINE.db.anchor.date,
-    safetyFloor: 5000,
+    safetyFloor: SAFETY_FLOOR,
     preset: 'base',
     dailyGross: rb.daily_gross,
     refundRate: rb.refund_rate_1m,
@@ -768,61 +785,98 @@ function buildDefaultState() {
     adShortDays: 7,
     expressUnit: 3.5,
     tblRange: 'dec',
-    scheduled: JSON.parse(JSON.stringify(BASELINE.collections.scheduled)),
-    expenses: JSON.parse(JSON.stringify(BASELINE.db.expenses)),
-    longTerm: [
-      { id: 'lt_stock', label: '下批备货款（主物料）', amount: 65000, enabled: true, sub: '不含花都注塑与拓达组装' },
-      { id: 'lt_asm', label: '拓达组装费（10/31起按发货滚算）', amount: s.asm_amount, enabled: true, sub: subTxt(s.asm_unit_price.toFixed(2)) },
-      { id: 'lt_mold', label: '花都注塑款（10/31起按发货滚算）', amount: s.mold_amount, enabled: true, sub: subTxt(s.mold_unit_price.toFixed(2)) },
-    ],
-    advances: JSON.parse(JSON.stringify(BASELINE.db.advances)),
-    suppliers: JSON.parse(JSON.stringify(BASELINE.db.suppliers)),
-    batchBudget: (BASELINE.procurement && BASELINE.procurement.batch_budget) || 65000,
-    batchUnpaid: JSON.parse(JSON.stringify((BASELINE.procurement && BASELINE.procurement.default_unpaid) || [])),
+    scheduled: copy(BASELINE.collections.scheduled),
+    expenses: copy(BASELINE.db.expenses),
+    expenseStatus: copy(BASELINE.db.expenseStatus || {}),
+    longTerm: [],
+    advances: copy(BASELINE.db.advances),
+    suppliers: copy(BASELINE.db.suppliers),
+    batchBudget: BASELINE.procurement?.batch_budget ?? 65000,
+    batchUnpaid: copy(BASELINE.procurement?.default_unpaid || []),
+    batchStatus: copy(BASELINE.db.batchStatus || {}),
     batchManualPaid: [],
     monthly: {
-      decWage: 14000,
-      janWageBase: 19200,
-      janWageBuffer: 1800,
-      ai: 2000,
-      cs: 1370,
-      unitMargin: 275
+      decWage: 14000, janWageBase: 19200, janWageBuffer: 1800,
+      ai: 2000, cs: 1370, unitMargin: 275
     }
   };
 }
 
-function loadState() {
-  try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      const expectedSnap = BASELINE.collections.snap_date + '|' + BASELINE.db.anchor.date + '|' + BASELINE.t1_shipped.net_units + '|v7.2';
-      if (parsed && parsed.baseSnap === expectedSnap) {
-        if (!parsed.longTerm) parsed.longTerm = buildDefaultState().longTerm;
-        if (typeof parsed.adShortDaily !== 'number') parsed.adShortDaily = 80;
-        if (typeof parsed.adShortDays !== 'number') parsed.adShortDays = 7;
-        if (typeof parsed.batchBudget !== 'number') parsed.batchBudget = (BASELINE.procurement && BASELINE.procurement.batch_budget) || 65000;
-        if (!Array.isArray(parsed.batchUnpaid)) parsed.batchUnpaid = JSON.parse(JSON.stringify((BASELINE.procurement && BASELINE.procurement.default_unpaid) || []));
-        if (!Array.isArray(parsed.batchManualPaid)) parsed.batchManualPaid = [];
-        return parsed;
-      }
+function normalizeState(raw) {
+  const defaults = buildDefaultState();
+  const state = { ...defaults, ...copy(raw), safetyFloor: SAFETY_FLOOR };
+  state.expenseStatus = { ...defaults.expenseStatus, ...state.expenseStatus };
+  state.batchStatus = mergeDispositions(state.batchStatus, defaults.batchStatus);
+  state.longTerm = (state.longTerm || []).filter(row => !RETIRED_LONG_TERM_IDS.has(row.id));
+
+  const labels = new Map(defaults.batchUnpaid.flatMap(item =>
+    [item.label, ...(item.legacy_labels || [])].map(label => [label, item.id])));
+  const procurementIds = new Set(defaults.batchUnpaid.map(row => row.id));
+  for (const exp of state.expenses) {
+    const id = exp.procurementId || (procurementIds.has(exp.id) ? exp.id : labels.get(exp.label));
+    if (id) {
+      exp.procurementId = id;
+      state.batchStatus[id] ||= { status: 'scheduled', expenseId: exp.id };
     }
+  }
+  state.batchManualPaid = (state.batchManualPaid || []).map(row => {
+    const id = row.id || labels.get(row.label);
+    if (id) state.batchStatus[id] ||= { status: 'paid' };
+    return { ...row, id: id || 'legacy:' + row.date + ':' + row.label };
+  });
+  state.expenses = state.expenses.filter(exp => !state.expenseStatus[exp.id] &&
+    (!exp.procurementId || !['paid', 'removed'].includes(state.batchStatus[exp.procurementId]?.status)));
+  state.batchUnpaid = (state.batchUnpaid || []).filter(item =>
+    !state.batchStatus[item.id] && !['bp_lg_print', 'bp_misc_mat'].includes(item.id));
+  return state;
+}
+
+function loadState() {
+  const defaults = buildDefaultState();
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORE_KEY));
+    const synced = JSON.parse(localStorage.getItem(SYNC_BASE_KEY));
+    if (parsed && synced?.state) {
+      cloudSha = synced.sha;
+      cloudBaseState = synced.state;
+      if (parsed.baseSnap < defaults.baseSnap) {
+        return mergeEdits(cloudBaseState, parsed, defaults);
+      }
+      return normalizeState(parsed);
+    }
+    if (parsed?.baseSnap === defaults.baseSnap) return normalizeState(parsed);
   } catch (e) {}
-  return buildDefaultState();
+  return defaults;
 }
 
 function saveState(skipCloud) {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(STATE)); } catch (e) {}
-  if (!skipCloud) scheduleCloudPush();
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(STATE));
+    if (cloudBaseState) {
+      localStorage.setItem(SYNC_BASE_KEY, JSON.stringify({ sha: cloudSha, state: cloudBaseState }));
+    }
+  } catch (e) {}
+  if (!skipCloud) {
+    scheduleCloudPush();
+  }
 }
 
 function resetToBaseline() {
-  if (!confirm('确定撤销所有页面手工修改，恢复到最近一次导出文件的原始数字吗？')) return;
-  localStorage.removeItem(STORE_KEY);
-  STATE = buildDefaultState();
+  if (!confirm('确定撤销页面试算修改，恢复到最近一次导出基线吗？已核销记录会保留。')) return;
+  const saved = STATE;
+  STATE = normalizeState({ ...buildDefaultState(),
+    expenses: saved.expenses,
+    expenseStatus: saved.expenseStatus,
+    batchStatus: saved.batchStatus,
+    batchManualPaid: saved.batchManualPaid,
+    batchUnpaid: saved.batchUnpaid,
+    bankBalance: saved.bankBalance,
+    anchorDate: saved.anchorDate,
+  });
+  saveState();
   syncControlsFromState();
   renderAll();
-  showToast('已恢复导出基线数字');
+  showToast('已恢复试算基线');
 }
 
 function fmt(n) {
@@ -1063,26 +1117,52 @@ window.calibrateTodayBank = () => {
   renderAll();
   showToast(`已校准今日 (${today}) 实报公户余额 ${fmt(STATE.bankBalance)}`);
 };
+function openPaidDialog(item, apply) {
+  const dialog = document.getElementById('paidDialog');
+  dialog.querySelector('p').textContent = item.label + ' · ' + fmt(item.amount);
+  dialog.querySelector('[value="deduct"]').textContent = '已付并扣余额';
+  dialog.returnValue = 'back';
+  dialog.onclose = () => {
+    if (dialog.returnValue === 'deduct' || dialog.returnValue === 'included') {
+      apply(dialog.returnValue === 'deduct');
+    }
+  };
+  dialog.showModal();
+}
+
+function paymentRecord(amount, deduct) {
+  if (deduct) STATE.bankBalance = Math.round((STATE.bankBalance - amount) * 100) / 100;
+  return { status: 'paid', deducted: deduct ? amount : 0 };
+}
+
 window.markExpPaid = idx => {
-  const e = STATE.expenses[idx];
-  if (!e) return;
-  const deduct = confirm(`确认将「${e.label} (${fmt(e.amount)})」标记为已付并核销？\n\n• 点「确定」：同时从当前公户余额中扣除 ${fmt(e.amount)}\n• 点「取消」：仅核销待付款，不改公户余额（若你已按微众最新余额改过，请点取消）`);
-  if (deduct) {
-    STATE.bankBalance = Math.round((STATE.bankBalance - e.amount) * 100) / 100;
-  }
-  STATE.expenses.splice(idx, 1);
-  saveState();
-  renderAll();
-  showToast(deduct ? `已核销「${e.label}」并扣除公户 ${fmt(e.amount)}` : `已核销「${e.label}」（公户余额未变）`);
+  const item = STATE.expenses[idx];
+  if (!item) return;
+  const id = item.id;
+  const amount = item.amount;
+  openPaidDialog(item, deduct => {
+    const current = STATE.expenses.find(row => row.id === id);
+    if (!current || current.amount !== amount) {
+      showToast('排期已变化，请重新确认');
+      return;
+    }
+    STATE.expenseStatus[id] = paymentRecord(amount, deduct);
+    if (current.procurementId) {
+      STATE.batchStatus[current.procurementId] = { status: 'paid', expenseId: id };
+    }
+    STATE.expenses = STATE.expenses.filter(row => row.id !== id);
+    saveState();
+    renderAll();
+    showToast('已核销「' + current.label + '」' + (deduct ? '并扣除公户 ' + fmt(amount) : '（余额已含）'));
+  });
 };
-window.editFloor = el => startEdit(el, STATE.safetyFloor, 'number', v => { STATE.safetyFloor = Math.max(0, v); });
 window.editSchedCell = (el, dateStr, field) => {
   let row = STATE.scheduled.find(r => r.date === dateStr);
   const cur = row ? (row[field] || 0) : 0;
   startEdit(el, cur, 'number', v => {
     const val = Math.max(0, v);
     if (!row) {
-      row = { date: dateStr, weekday: getWk(dateStr), taobao: 0, douyin: 0, red: 0, status: '预计' };
+      row = { date: dateStr, weekday: getWk(dateStr), taobao: 0, douyin: 0, red: 0, pdd: 0, status: '预计' };
       STATE.scheduled.push(row);
       STATE.scheduled.sort((a,b) => a.date.localeCompare(b.date));
     }
@@ -1101,8 +1181,19 @@ window.editSchedCell = (el, dateStr, field) => {
     }
   });
 };
+function payableFrom() {
+  const today = getTodayStr();
+  return today > STATE.anchorDate ? today : STATE.anchorDate;
+}
+
+function validPaymentDate(value, min = payableFrom(), max = '9999-12-31') {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    value >= min && value <= max && Number.isFinite(Date.parse(value)) && addDays(value, 0) === value;
+}
+
 window.editExpField = (el, idx, field, type) => {
   startEdit(el, STATE.expenses[idx][field], type, v => {
+    if (field === 'date' && !validPaymentDate(v)) { showToast('请选择今天或之后的有效日期'); return; }
     STATE.expenses[idx][field] = (type === 'number') ? Math.max(0, v) : v;
     if (field === 'date') STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
   });
@@ -1110,9 +1201,9 @@ window.editExpField = (el, idx, field, type) => {
 window.shiftExpDate = (idx, delta) => {
   const e = STATE.expenses[idx];
   if (!e) return;
-  const today = getTodayStr();
-  const baseDt = (e.date < today) ? today : e.date;
-  const nextDt = addDays(baseDt, delta);
+  const min = payableFrom();
+  const nextDt = addDays(e.date < min ? min : e.date, delta);
+  if (nextDt < min) { showToast('最早可排今天'); return; }
   e.date = nextDt;
   STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
   saveState();
@@ -1128,7 +1219,8 @@ window.pickExpDate = (btnEl, idx) => {
   inp.type = 'date';
   inp.className = 'ed-input chip-date-pick';
   inp.style.cssText = 'width:116px;padding:1px 4px;font-size:11px;';
-  inp.value = e.date;
+  inp.min = payableFrom();
+  inp.value = e.date < inp.min ? inp.min : e.date;
   btnEl.style.display = 'none';
   host.insertBefore(inp, btnEl.nextSibling);
   let done = false;
@@ -1138,7 +1230,7 @@ window.pickExpDate = (btnEl, idx) => {
     const nv = inp.value;
     inp.remove();
     btnEl.style.display = '';
-    if (apply && nv && nv !== e.date) {
+    if (apply && nv && validPaymentDate(nv) && nv !== e.date) {
       e.date = nv;
       STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
       saveState();
@@ -1153,14 +1245,22 @@ window.pickExpDate = (btnEl, idx) => {
   try { if (inp.showPicker) inp.showPicker(); } catch (_) {}
 };
 window.toggleExp = (idx, checked) => { STATE.expenses[idx].enabled = checked; saveState(); renderAll(); };
-window.deleteExp = idx => { STATE.expenses.splice(idx, 1); saveState(); renderAll(); };
+window.deleteExp = idx => {
+  const item = STATE.expenses[idx];
+  if (!item) return;
+  STATE.expenseStatus[item.id] = { status: 'removed' };
+  if (item.procurementId) STATE.batchStatus[item.procurementId] = { status: 'removed', expenseId: item.id };
+  STATE.expenses.splice(idx, 1);
+  saveState();
+  renderAll();
+};
 window.quickAddDayExp = dateStr => {
   const label = prompt(`在 ${dateStr} 新增一笔待付款，请输入事由：`, '临时支出');
   if (!label) return;
   const amtStr = prompt(`请输入「${label}」的金额（元）：`, '1000');
   const amt = parseFloat(amtStr);
   if (isNaN(amt) || amt <= 0) { showToast('金额无效'); return; }
-  STATE.expenses.push({ id: 'custom_' + Date.now(), date: dateStr, label: label.trim(), amount: amt, kind: 'custom', conditional: false, enabled: true });
+  STATE.expenses.push({ id: newItemId('custom_'), date: dateStr, label: label.trim(), amount: amt, kind: 'custom', conditional: false, enabled: true });
   STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
   saveState(); renderAll(); showToast('已加入当日待付款');
 };
@@ -1169,7 +1269,7 @@ window.addExpense = () => {
   const label = (document.getElementById('newExpLabel').value || '').trim();
   const amt = parseFloat(document.getElementById('newExpAmt').value);
   if (!dt || !label || isNaN(amt) || amt <= 0) { showToast('请填写完整的日期、事由和正数金额'); return; }
-  STATE.expenses.push({ id: 'custom_' + Date.now(), date: dt, label, amount: amt, kind: 'custom', conditional: false, enabled: true });
+  STATE.expenses.push({ id: newItemId('custom_'), date: dt, label, amount: amt, kind: 'custom', conditional: false, enabled: true });
   STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
   document.getElementById('newExpLabel').value = '';
   document.getElementById('newExpAmt').value = '';
@@ -1197,7 +1297,7 @@ window.addLongTerm = () => {
   const rawAmt = document.getElementById('newLtAmt').value.trim();
   const amt = rawAmt === '' ? 0 : Math.max(0, parseFloat(rawAmt) || 0);
   if (!label) { showToast('请输入项目名称'); return; }
-  STATE.longTerm.push({ id: 'lt_' + Date.now(), label, amount: amt, enabled: true });
+  STATE.longTerm.push({ id: newItemId('lt_'), label, amount: amt, enabled: true });
   document.getElementById('newLtLabel').value = '';
   document.getElementById('newLtAmt').value = '';
   saveState(); renderAll(); showToast('已加入长期待支出池');
@@ -1207,7 +1307,7 @@ window.promoteLtToSched = (idx, suggestedDate) => {
   if (!item || item.amount <= 0) { showToast('请先点击填好具体金额，再排入具体日期'); return; }
   const dt = prompt(`将「${item.label}（${fmt(item.amount)}）」排入哪一天？（YYYY-MM-DD）`, suggestedDate || '2026-12-20');
   if (!dt || !/^\d{4}-\d{2}-\d{2}$/.test(dt.trim())) { showToast('日期格式应为 YYYY-MM-DD'); return; }
-  STATE.expenses.push({ id: 'from_lt_' + Date.now(), date: dt.trim(), label: item.label, amount: item.amount, kind: 'custom', conditional: false, enabled: true });
+  STATE.expenses.push({ id: newItemId('from_lt_'), date: dt.trim(), label: item.label, amount: item.amount, kind: 'custom', conditional: false, enabled: true });
   STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
   STATE.longTerm.splice(idx, 1);
   saveState();
@@ -1219,6 +1319,17 @@ window.promoteLtToSched = (idx, suggestedDate) => {
 window.editAdv = (el, idx) => startEdit(el, STATE.advances[idx].amount, 'number', v => { STATE.advances[idx].amount = Math.max(0, v); });
 window.editSupInv = (el, idx) => startEdit(el, STATE.suppliers[idx].invoiced, 'number', v => { STATE.suppliers[idx].invoiced = Math.max(0, v); });
 window.editMonthly = (el, field) => startEdit(el, STATE.monthly[field], 'number', v => { STATE.monthly[field] = Math.max(0, v); });
+
+function remainingScheduledRows() {
+  const today = getTodayStr();
+  return STATE.scheduled.filter(row => today > STATE.anchorDate ? row.date > today : row.date >= STATE.anchorDate);
+}
+
+function pddLagLabel() {
+  const rule = BASELINE.collections.pdd_delivery;
+  if (!rule) return '拼';
+  return '拼(' + (rule.old_lag === rule.new_lag ? rule.new_lag : rule.old_lag + '/' + rule.new_lag) + '天)';
+}
 
 function renderHero() {
   const badges = [
@@ -1238,10 +1349,8 @@ function renderHero() {
   const floor = STATE.safetyFloor;
   const cushion = Math.round((displayBal - floor) * 100) / 100;
 
-  // Always roll remaining scheduled collections past cutoffDate = max(today, anchorDate)
-  const cutoffDate = today > STATE.anchorDate ? today : STATE.anchorDate;
-  const remRows = STATE.scheduled.filter(r => r.date > cutoffDate);
-  const rolledRows = STATE.scheduled.filter(r => r.date <= cutoffDate);
+  const remRows = remainingScheduledRows();
+  const rolledRows = STATE.scheduled.filter(row => !remRows.includes(row));
   const rolledTot = rolledRows.reduce((s,r)=>s+(r.taobao||0)+(r.douyin||0)+(r.red||0)+(r.pdd||0), 0);
 
   const futTb = remRows.reduce((s,r)=>s+(r.taobao||0), 0);
@@ -1278,7 +1387,7 @@ function renderHero() {
     ? `<span onclick="calibrateTodayBank()" style="cursor:pointer;" title="今日预计滚动余额（已含截至今日回款与支出）；点击校准今日实报余额">${fmt(displayBal)}</span>`
     : `<span class="ed" onclick="editBank(this)" title="点击直接调整或输入-1000/+2000">${fmt(displayBal)}</span>`;
   const sumDescHtml = rolledRows.length > 0
-    ? `仅统计 ${cutoffDate.slice(5)} 之后未到回款（前 ${rolledRows.length} 天共 ${fmt(rolledTot)} 已到账/滚入公户）`
+    ? `按当前锚点统计未到回款（前 ${rolledRows.length} 天共 ${fmt(rolledTot)} 已到账/滚入公户）`
     : `基线：${BASELINE.collections.file}（修改下表任意回款格，此处自动重算）`;
 
   document.getElementById('heroSection').innerHTML = `
@@ -1291,7 +1400,7 @@ function renderHero() {
         <div class="big num">${bigValHtml}</div>
         ${anchorSubHtml}
         <div style="font-size:12.5px; color:rgba(255,255,255,.8);">
-          安全垫红线 <span class="ed num" onclick="editFloor(this)" title="点击修改安全垫红线">${fmt(floor)}</span>
+          安全垫红线 <span class="num">${fmt(floor)}</span>
           ｜ 今日可动用余量 <b class="num" style="color:#fff;">${fmt(cushion)}</b>
         </div>
       </div>
@@ -1325,7 +1434,7 @@ function renderHero() {
           <div class="plat-card">
             <div class="p-name"><span>小红书＋拼多多</span><span>${futTot>0?(futRedPdd/futTot*100).toFixed(1):'0.0'}%</span></div>
             <div class="p-val num">${fmt(futRedPdd)}</div>
-            <div class="p-sub"><span style="color:#e11d48;">红 ${fmt(futRed)}</span> · <span style="color:#ea580c;font-weight:600;">拼(15天) ${fmt(futPdd)}</span></div>
+            <div class="p-sub"><span style="color:#e11d48;">红 ${fmt(futRed)}</span> · <span style="color:#ea580c;font-weight:600;">${pddLagLabel()} ${fmt(futPdd)}</span></div>
           </div>
         </div>
       </div>
@@ -1346,6 +1455,7 @@ function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false, delayO
   const expressUnit = STATE.expressUnit;
   const startDate = STATE.anchorDate;
   const channels = BASELINE.realistic.channels;
+  const projectedShipStart = addDays(BASELINE.collections.snap_date, 1);
 
   const schedMap = {};
   for (const row of STATE.scheduled) {
@@ -1401,20 +1511,17 @@ function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false, delayO
 
   while (cur <= horizonEnd) {
     const sm = schedMap[cur] || { tb: 0, tbA: 0, tbW: 0, dy: 0, red: 0, pdd: 0, tot: 0 };
-    // Platform-specific settlement lags for new shipments starting day 1 (anchor + 1):
-    // Douyin 10d, Taobao-Alipay 10d, Xiaohongshu 14d, Taobao-WeChat 17d (+ user delay stress)
-    let newTb = 0, newDy = 0, newRed = 0;
-    if (netDaily > 0) {
-      for (const ch of channels) {
-        if (idx >= (1 + ch.lag + delay)) {
-          const amt = netDaily * ch.weight * ch.net;
-          if (ch.name === '抖店') newDy += amt;
-          else if (ch.name === '小红书') newRed += amt;
-          else newTb += amt;
+    // The export covers shipments through its snapshot date. Project new
+    // cohorts after that cutoff and let each channel settle on its own lag.
+    let newSalesIn = 0;
+    if (netDaily > 0 && cur > startDate) {
+      for (const channel of channels) {
+        if (addDays(cur, -channel.lag - delay) >= projectedShipStart) {
+          newSalesIn += netDaily * channel.weight * channel.net;
         }
       }
     }
-    const newSalesIn = Math.round((newTb + newDy + newRed) * 100) / 100;
+    newSalesIn = Math.round(newSalesIn * 100) / 100;
     let adOut = 0;
     if (idx >= 1) {
       if (adShortDays < 0) adOut = adShortDaily;
@@ -1422,18 +1529,18 @@ function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false, delayO
       else adOut = adDaily;
     }
     // Express fee applies to GROSS shipped units (returned items still cost outbound shipping)
-    const expOut = (expressUnit > 0 && idx >= 1 && dailyGross > 0) ? Math.round(dailyGross * expressUnit * 100) / 100 : 0;
+    const expOut = (expressUnit > 0 && idx >= 1 && cur >= projectedShipStart && dailyGross > 0) ? Math.round(dailyGross * expressUnit * 100) / 100 : 0;
     const fixOut = expMap[cur] || 0;
     const totalIn = sm.tot + newSalesIn;
     const netDay = totalIn - fixOut - adOut - expOut;
 
     bal = Math.round((bal + netDay) * 100) / 100;
-    balSchedOnly = Math.round((balSchedOnly + sm.tot - adOut - fixOut) * 100) / 100;
+    balSchedOnly = Math.round((balSchedOnly + sm.tot - adOut - expOut - fixOut) * 100) / 100;
 
     pts.push({
       date: cur, wk: getWk(cur), idx,
       tbIn: sm.tb, tbA: sm.tbA || 0, tbW: sm.tbW || 0, dyIn: sm.dy, redIn: (sm.red || 0) + (sm.pdd || 0), redOnly: sm.red || 0, pddIn: sm.pdd || 0, schedIn: sm.tot,
-      newTb, newDy, newRed, newSalesIn, totalIn,
+      newSalesIn, totalIn,
       fixOut, items: expItems[cur] || [],
       adOut, expOut, opsOut: adOut + expOut,
       netDay, bal, balSchedOnly,
@@ -1488,7 +1595,7 @@ function computeLongTermSuggestions() {
         const avail = Math.floor((suffixMin[t] - floor) / 100) * 100;
         if (avail > maxSafe) { maxSafe = avail; bestDay = pts[t].date; }
       }
-      const hint = maxSafe >= 5000
+      const hint = maxSafe >= SAFETY_FLOOR
         ? `建议分期（${bestDay.slice(5)}起可先付约 ¥${(maxSafe/10000).toFixed(1)}万）`
         : (STATE.dailyGross === 0 ? '纯排期不足，请切销量情景测算' : '90天内需谈更长账期/分期');
       return { status: 'split', date: bestDay, maxSafe, text: hint };
@@ -1545,7 +1652,7 @@ function renderSimAndTable() {
         ${it.isOverdue ? `<span style="color:#b45309;font-weight:700;font-size:10.5px;">[逾期顺延·原${it.origDate.slice(5)}]</span> ` : ''}
         <span class="ed" onclick="editExpField(this, ${it.idx}, 'label', 'text')" title="点击改名称">${it.label}</span>
         <span class="ed num" onclick="editExpField(this, ${it.idx}, 'amount', 'number')" title="点击改金额">${fmt(it.amt)}</span>
-        <button class="chip-act" onclick="shiftExpDate(${it.idx}, -1)" title="提前1天">-1天</button>
+        <button class="chip-act" onclick="shiftExpDate(${it.idx}, -1)" ${p.date <= payableFrom() ? 'disabled title="最早可排今天"' : 'title="提前1天"'}>-1天</button>
         <button class="chip-act" onclick="shiftExpDate(${it.idx}, 1)" title="延后1天">+1天</button>
         <button class="chip-act" onclick="pickExpDate(this, ${it.idx})" title="自选日期">📅</button>
         <button class="del-x" style="color:#059669;font-weight:700;" onclick="markExpPaid(${it.idx})" title="标记已付并核销">✓</button>
@@ -1568,15 +1675,14 @@ function renderSimAndTable() {
       ? `<div style="font-size:10px;line-height:1.2;margin-top:2px;">${p.tbA>0.01?`<span style="color:#2563eb;">支${Math.round(p.tbA)}</span> · `:''}<span style="background:#ecfdf5;color:#059669;padding:0 3px;border-radius:3px;font-weight:600;">微${Math.round(p.tbW)}</span></div>`
       : '';
 
-    const redSub = p.pddIn > 0.01
-      ? `<div style="font-size:10px;line-height:1.2;margin-top:2px;">${p.redOnly>0.01?`<span style="color:#e11d48;">红${Math.round(p.redOnly)}</span> · `:''}<span style="background:#fff7ed;color:#ea580c;padding:0 3px;border-radius:3px;font-weight:600;">拼${Math.round(p.pddIn)}</span></div>`
-      : '';
+    const redPdd = `<div style="white-space:nowrap;">红 ${cellHtml(p.redOnly, 'red')}</div>
+      <div style="color:#c2410c;white-space:nowrap;">拼 ${cellHtml(p.pddIn, 'pdd')}</div>`;
 
     return `<tr class="${rowCls}" style="${rowStyle}">
       <td class="num" style="white-space:nowrap;">${dtLabel}</td>
       <td class="r num">${cellHtml(p.tbIn, 'taobao')}${tbSub}</td>
       <td class="r num">${cellHtml(p.dyIn, 'douyin')}</td>
-      <td class="r num">${cellHtml(p.redIn, 'red')}${redSub}</td>
+      <td class="r num">${redPdd}</td>
       <td class="r num ${p.totalIn>0?'c-in':'c-zero'}">${p.totalIn>0 ? '+'+fmtPlain(p.totalIn) : '0'}${inSub}</td>
       <td>${payChips}</td>
       <td class="r num ${p.fixOut>0?'c-out':'c-zero'}">${p.fixOut>0 ? '-'+fmtPlain(p.fixOut) : '—'}</td>
@@ -1702,7 +1808,7 @@ function renderExpensesAndLongTerm() {
         <div style="font-weight:600;line-height:1.35;"><span class="ed" onclick="editExpField(this, ${idx}, 'label', 'text')" title="点击修改名称">${e.label}</span>${odBadge}</div>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:3px;">
           <span class="ed num" style="font-size:11px;color:var(--muted);" onclick="editExpField(this, ${idx}, 'date', 'date')" title="点击修改日期">${e.date.slice(5)}</span>
-          <button class="ord-btn" onclick="shiftExpDate(${idx}, -1)" title="提前1天">-1天</button>
+          <button class="ord-btn" onclick="shiftExpDate(${idx}, -1)" ${e.date <= payableFrom() ? 'disabled title="最早可排今天"' : 'title="提前1天"'}>-1天</button>
           <button class="ord-btn" onclick="shiftExpDate(${idx}, 1)" title="延后1天">+1天</button>
           <button class="btn" style="padding:1px 6px;font-size:10.5px;background:#059669;border-color:#059669;" onclick="markExpPaid(${idx})" title="标记已付并核销">✓已付</button>
           <button class="del-x" onclick="deleteExp(${idx})" title="删除">×</button>
@@ -1889,25 +1995,33 @@ window.copyChaseInvoice = (idx) => {
 function copyBossBrief() {
   if (!lastSimSummary) return;
   const { minPt, pt1215, pt0115, statusTxt } = lastSimSummary;
-  const futTb = STATE.scheduled.reduce((s,r)=>s+(r.taobao||0), 0);
-  const futDy = STATE.scheduled.reduce((s,r)=>s+(r.douyin||0), 0);
-  const futRed = STATE.scheduled.reduce((s,r)=>s+(r.red||0), 0);
-  const futTot = futTb + futDy + futRed;
+  const rows = remainingScheduledRows();
+  const futTb = rows.reduce((s,r)=>s+(r.taobao||0), 0);
+  const futDy = rows.reduce((s,r)=>s+(r.douyin||0), 0);
+  const futRed = rows.reduce((s,r)=>s+(r.red||0), 0);
+  const futPdd = rows.reduce((sum, row) => sum + (row.pdd || 0), 0);
+  const futTot = futTb + futDy + futRed + futPdd;
   const gapSups = STATE.suppliers.filter(s => (s.net_paid - s.invoiced) > 0.01);
   const gapTot = gapSups.reduce((s,x)=>s+(x.net_paid - x.invoiced), 0);
   const sugs = computeLongTermSuggestions();
   const ltLines = STATE.longTerm.map((it, i) => it.enabled ? `   - ${it.label} ${it.amount>0?fmt(it.amount):'待定'}：${sugs[i].text}` : '').filter(Boolean).join('\n');
 
+  const lags = [...new Set(BASELINE.realistic.channels.map(channel => channel.lag))].sort((a,b) => a-b).join('/');
   const txt = `【财务现金流简报｜${STATE.anchorDate}】
 1. 当前微众公户余额：${fmt(STATE.bankBalance)}（安全垫红线 ${fmt(STATE.safetyFloor)}）
-2. 未来已排期回款：${fmt(futTot)}（淘宝 ${fmt(futTb)}、抖店 ${fmt(futDy)}、小红书 ${fmt(futRed)}）
-3. 支出与发薪比对（延迟${STATE.delay}天、日毛发${STATE.dailyGross}单/退货率${STATE.refundRate}%/净${getNetDailyOrders()}单、按10/14/17天分渠道账期、投流¥${STATE.adDaily}/天、快递¥${STATE.expressUnit}/单）：
+2. 未来已排期回款：${fmt(futTot)}（淘宝 ${fmt(futTb)}、抖店 ${fmt(futDy)}、小红书 ${fmt(futRed)}、拼多多 ${fmt(futPdd)}）
+3. 支出与发薪比对（延迟${STATE.delay}天、日毛发${STATE.dailyGross}单/退货率${STATE.refundRate}%/净${getNetDailyOrders()}单、按${lags}天分渠道账期、投流¥${STATE.adDaily}/天、快递¥${STATE.expressUnit}/单）：
    - 评估结论：${statusTxt}；最低点 ${fmt(minPt.bal)}（${minPt.date}）
    - 12/15 发11月工资后：${pt1215 ? fmt(pt1215.bal) : '—'}；1/15 调薪发薪后：${pt0115 ? fmt(pt0115.bal) : '—'}
 4. 长期待支出谈账期参考：
 ${ltLines}
 5. 待开发票缺口：共${gapSups.length}家合计 ${fmt(gapTot)}（普票不加点）。`;
-  navigator.clipboard.writeText(txt).then(() => showToast('已复制老板简报（含长期待支出建议）')).catch(() => prompt('请手动复制：', txt));
+  const fallback = () => prompt('请手动复制：', txt);
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(txt).then(() => showToast('已复制老板简报')).catch(fallback);
+  } else {
+    fallback();
+  }
 }
 
 const CHECKS = [
@@ -1981,10 +2095,11 @@ function findEarliestSafeDateForAmount(amt, delayVal, horizonEnd='2027-01-20', e
     if (list[i].bal < m) m = list[i].bal;
     suf[i] = m;
   }
+  let prefixMin = Infinity;
   for (let i = 0; i < list.length; i++) {
-    if (suf[i] - amt >= floor) {
-      return { date: list[i].date, minAfter: Math.round((suf[i] - amt) * 100) / 100 };
-    }
+    const minAfter = Math.round(Math.min(prefixMin, suf[i] - amt) * 100) / 100;
+    if (minAfter >= floor) return { date: list[i].date, minAfter };
+    prefixMin = Math.min(prefixMin, list[i].bal);
   }
   return { date: null, minAfter: Math.round((suf[0] - amt) * 100) / 100 };
 }
@@ -1996,9 +2111,9 @@ function renderProcurementQuota() {
   const baseStart = today > STATE.anchorDate ? today : STATE.anchorDate;
   const d3 = addDays(baseStart, 3);
   const d7 = addDays(baseStart, 7);
-  // Zero-sales conservative curve through Dec 31 (pure scheduled inflows!)
-  const pts0 = computeCurve('2026-12-31', false, 0, true);
-  const pts2 = computeCurve('2026-12-31', false, 2, true);
+  const through = trialWindowEnd();
+  const pts0 = computeCurve(through, false, 0, true);
+  const pts2 = computeCurve(through, false, 2, true);
   const floor = STATE.safetyFloor;
 
   const q0_today = suffixMinAboveFloor(pts0, baseStart, floor);
@@ -2023,7 +2138,7 @@ function renderProcurementQuota() {
     .filter(x => x.amount > 0)
     .map(x => `<option value="bp:${x.id}" ${lastTrialSource === 'bp:' + x.id ? 'selected' : ''}>${shortTxt(x.label)} (${fmt(x.amount)})</option>`)
     .join('');
-  const curDateVal = (lastTrialDate && lastTrialDate >= baseStart) ? lastTrialDate : baseStart;
+  const curDateVal = validPaymentDate(lastTrialDate, baseStart, through) ? lastTrialDate : baseStart;
 
   const primaryExpId = lastTrialSource.startsWith('exp:') ? lastTrialSource.slice(4) : '';
   if (lastSwapExpId && lastSwapExpId === primaryExpId) { lastSwapExpId = ''; lastSwapDate = ''; }
@@ -2031,7 +2146,7 @@ function renderProcurementQuota() {
     .filter(e => e.id !== primaryExpId)
     .map(e => `<option value="${e.id}" ${lastSwapExpId === e.id ? 'selected' : ''}>${e.date.slice(5)} · ${shortTxt(e.label)} (${fmt(e.amount)})</option>`)
     .join('');
-  const curSwapDateVal = (lastSwapDate && lastSwapDate >= baseStart) ? lastSwapDate : addDays(baseStart, 3);
+  const curSwapDateVal = validPaymentDate(lastSwapDate, baseStart, through) ? lastSwapDate : [addDays(baseStart, 3), through].sort()[0];
 
   box.innerHTML = `
     <div class="quota-head">
@@ -2040,9 +2155,9 @@ function renderProcurementQuota() {
     </div>
     <div class="quota-grid">
       <div class="quota-card ${clsOf(q2_today.amt)}">
-        <div class="quota-lbl">今天 (${baseStart.slice(5)}) 最多可批</div>
+        <div class="quota-lbl">今天 (${baseStart.slice(5)}) 最多能付</div>
         <div class="quota-val num" style="color:${colOf(q2_today.amt)};">≤ ${fmt(q2_today.amt)}</div>
-        <div class="quota-sub">回款晚2天保底 ｜ 正常回款可批 ${fmt(q0_today.amt)}</div>
+        <div class="quota-sub">测至 ${through} · 零新单<br>回款晚2天额度 ｜ 正常回款可付 ${fmt(q0_today.amt)}</div>
       </div>
       <div class="quota-card ${clsOf(q2_d3.amt)}">
         <div class="quota-lbl">3天后 (${d3.slice(5)}) 起最多可批</div>
@@ -2063,7 +2178,7 @@ function renderProcurementQuota() {
         ${bpOpts ? `<optgroup label="📦 采购账本未排期（试算排入）">${bpOpts}</optgroup>` : ''}
       </select>
       <input type="number" id="quickTrialInput" value="${lastTrialAmount}" placeholder="金额如 4940" step="500" style="width:104px; padding:4px 8px;" onkeydown="if(event.key==='Enter') runQuickTrial()">
-      <input type="date" id="quickTrialDate" value="${curDateVal}" min="${baseStart}" max="2026-12-31" onchange="lastTrialDate=this.value; if(document.getElementById('quickTrialInput').value) runQuickTrial(true);" style="padding:3px 6px; border:1px solid #cbd5e1; border-radius:7px; font-size:12px; background:#fff; color:var(--ink);" title="选择拟提前/挪到的打款日期（默认今天）">
+      <input type="date" id="quickTrialDate" value="${curDateVal}" min="${baseStart}" max="${through}" onchange="lastTrialDate=this.value; if(document.getElementById('quickTrialInput').value) runQuickTrial(true);" style="padding:3px 6px; border:1px solid #cbd5e1; border-radius:7px; font-size:12px; background:#fff; color:var(--ink);" title="选择拟提前/挪到的打款日期（默认今天）">
       <button class="btn sm" onclick="runQuickTrial()">测能不能付</button>
       <button class="btn ghost xs" onclick="toggleSwapTrial()" title="顺带把另一笔已有待付款延后或互换日期一起测" style="${swapTrialOpen ? 'background:#e0f2fe; border-color:#38bdf8; color:#0369a1;' : ''}">⇄ 互换/推迟</button>
       ${swapTrialOpen ? `
@@ -2074,7 +2189,7 @@ function renderProcurementQuota() {
             ${swapOpts}
           </select>
           <span>挪到</span>
-          <input type="date" id="swapExpDate" value="${curSwapDateVal}" min="${baseStart}" max="2026-12-31" onchange="lastSwapDate=this.value; if(document.getElementById('quickTrialInput').value) runQuickTrial(true);" style="padding:2px 6px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; background:#fff; color:var(--ink);">
+          <input type="date" id="swapExpDate" value="${curSwapDateVal}" min="${baseStart}" max="${through}" onchange="lastSwapDate=this.value; if(document.getElementById('quickTrialInput').value) runQuickTrial(true);" style="padding:2px 6px; border:1px solid #cbd5e1; border-radius:6px; font-size:12px; background:#fff; color:var(--ink);">
           <button class="btn ghost xs" onclick="toggleSwapTrial(false)" title="收起">×</button>
         </div>
       ` : ''}
@@ -2108,10 +2223,10 @@ window.onSwapExpChange = () => {
       const sExp = (STATE.expenses || []).find(x => x.id === lastSwapExpId);
       const base = (sExp && sExp.date >= baseStart) ? sExp.date : baseStart;
       autoDt = addDays(base, 3);
-      if (autoDt > '2026-12-31') autoDt = '2026-12-31';
+
     }
-    lastSwapDate = autoDt;
-    if (dtEl) dtEl.value = autoDt;
+    lastSwapDate = autoDt > trialWindowEnd() ? trialWindowEnd() : autoDt;
+    if (dtEl) dtEl.value = lastSwapDate;
   }
   if (document.getElementById('quickTrialInput')?.value) runQuickTrial(true);
 };
@@ -2154,156 +2269,112 @@ window.onTrialSourceChange = () => {
   }
 };
 
+function trialWindowEnd() {
+  const [year, month] = payableFrom().split('-').map(Number);
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+}
+
+function resolveTrial(src, amount, date, swapId, swapDate) {
+  const from = payableFrom();
+  const through = trialWindowEnd();
+  if (!Number.isFinite(amount) || amount <= 0 || !validPaymentDate(date, from, through)) return null;
+  const isExpense = src.startsWith('exp:');
+  const isPurchase = src.startsWith('bp:');
+  const primary = isExpense
+    ? STATE.expenses.find(row => row.id === src.slice(4) && row.enabled && row.amount > 0)
+    : isPurchase ? STATE.batchUnpaid.find(row => row.id === src.slice(3) && row.amount > 0) : null;
+  if (src && !primary) return null;
+  const secondary = swapId && STATE.expenses.find(row => row.id === swapId && row.enabled && row.amount > 0);
+  if (swapId && (!secondary || secondary.id === primary?.id || !validPaymentDate(swapDate, from, through))) return null;
+  const exclude = [isExpense ? primary.id : '', secondary?.id].filter(Boolean);
+  return { primary, secondary, isExpense, isPurchase, exclude, from, through,
+    first: { date, amount }, second: secondary ? { date: swapDate, amount: secondary.amount } : null };
+}
+
+function trialMin(points, from, first, second) {
+  let min = { date: from, bal: Infinity };
+  for (const p of points) {
+    if (p.date < from) continue;
+    const balance = Math.round((p.bal - (p.date >= first.date ? first.amount : 0) -
+      (second && p.date >= second.date ? second.amount : 0)) * 100) / 100;
+    if (balance < min.bal) min = { date: p.date, bal: balance };
+  }
+  return Number.isFinite(min.bal) ? min : { date: from, bal: 0 };
+}
+
 window.runQuickTrial = (silentEmpty) => {
-  const sel = document.getElementById('quickTrialSource');
-  const inp = document.getElementById('quickTrialInput');
-  const dtEl = document.getElementById('quickTrialDate');
-  const resEl = document.getElementById('quickTrialRes');
-  if (!inp || !resEl) return;
-  const src = sel ? sel.value : '';
+  const src = document.getElementById('quickTrialSource')?.value || '';
+  const input = document.getElementById('quickTrialInput');
+  const result = document.getElementById('quickTrialRes');
+  if (!input || !result) return;
   lastTrialSource = src;
-  const raw = inp.value.trim();
-  lastTrialAmount = raw;
-  const amt = parseFloat(raw);
-  if (isNaN(amt) || amt <= 0) {
-    if (!silentEmpty) resEl.innerHTML = '<span style="color:var(--muted);">请选择待付款项或输入正数金额</span>';
+  lastTrialAmount = input.value.trim();
+  const amount = Math.round(Number(lastTrialAmount) * 100) / 100;
+  const date = document.getElementById('quickTrialDate')?.value || '';
+  const swapId = swapTrialOpen ? document.getElementById('swapExpSelect')?.value || '' : '';
+  const swapDate = document.getElementById('swapExpDate')?.value || '';
+  const trial = resolveTrial(src, amount, date, swapId, swapDate);
+  if (!trial) {
+    result.textContent = silentEmpty && !lastTrialAmount ? '' : '请核对金额、付款项目和试算窗口内的日期';
     return;
   }
-  const today = getTodayStr();
-  const baseStart = today > STATE.anchorDate ? today : STATE.anchorDate;
-  const targetDate = (dtEl && dtEl.value && dtEl.value >= baseStart) ? dtEl.value : baseStart;
-  lastTrialDate = targetDate;
-  const targetLbl = targetDate === baseStart ? '今天' : targetDate.slice(5);
-
-  const excludeIds = [];
-  let origExp = null;
-  if (src.startsWith('exp:')) {
-    const eid = src.slice(4);
-    origExp = (STATE.expenses || []).find(x => x.id === eid) || null;
-    if (origExp) excludeIds.push(origExp.id);
-  }
-
-  // Optional 2nd swapped/deferred expense
-  let swapExp = null;
-  let swapTargetDate = '';
-  if (swapTrialOpen) {
-    const sSel = document.getElementById('swapExpSelect');
-    const sDt = document.getElementById('swapExpDate');
-    const sid = sSel ? sSel.value : lastSwapExpId;
-    if (sid && sid !== (origExp ? origExp.id : '')) {
-      swapExp = (STATE.expenses || []).find(x => x.id === sid) || null;
-      if (swapExp) {
-        excludeIds.push(swapExp.id);
-        swapTargetDate = (sDt && sDt.value && sDt.value >= baseStart) ? sDt.value : (lastSwapDate || addDays(baseStart, 3));
-        lastSwapExpId = sid;
-        lastSwapDate = swapTargetDate;
-      }
-    }
-  }
-
-  const floor = STATE.safetyFloor;
-  const extraB = swapExp ? { date: swapTargetDate, amount: swapExp.amount } : null;
-  const r2 = findEarliestSafeDateForAmount(amt, 2, '2026-12-31', excludeIds, extraB);
-  const r0 = findEarliestSafeDateForAmount(amt, 0, '2026-12-31', excludeIds, extraB);
-  const pts2 = computeCurve('2026-12-31', false, 2, true, excludeIds);
-  const pts0 = computeCurve('2026-12-31', false, 0, true, excludeIds);
-
-  const scanStart = swapExp ? (targetDate < swapTargetDate ? targetDate : swapTargetDate) : targetDate;
-  let minTarget2 = Infinity, minDate2 = scanStart;
-  let minTarget0 = Infinity;
-  for (const p of pts2) {
-    if (p.date < scanStart) continue;
-    const b = p.bal - (p.date >= targetDate ? amt : 0) - (swapExp && p.date >= swapTargetDate ? swapExp.amount : 0);
-    if (b < minTarget2) { minTarget2 = b; minDate2 = p.date; }
-  }
-  for (const p of pts0) {
-    if (p.date < scanStart) continue;
-    const b = p.bal - (p.date >= targetDate ? amt : 0) - (swapExp && p.date >= swapTargetDate ? swapExp.amount : 0);
-    if (b < minTarget0) minTarget0 = b;
-  }
-  minTarget2 = minTarget2 === Infinity ? 0 : Math.round(minTarget2 * 100) / 100;
-  minTarget0 = minTarget0 === Infinity ? 0 : Math.round(minTarget0 * 100) / 100;
-
-  if (swapExp) {
-    const swapLbl = swapTargetDate === baseStart ? '今天' : swapTargetDate.slice(5);
-    const swapName = (swapExp.label || '').replace(/（.*?）/g, '').slice(0, 8);
-    const comboNote = `（含把「${swapName}」挪到 ${swapLbl}，均不重复扣）`;
-    if (minTarget2 >= floor) {
-      resEl.innerHTML = `<span style="color:var(--ok);">✅ 对调后安全！</span>${comboNote} 就算回款晚2天，最低余额仍有 <b class="num">${fmt(minTarget2)}</b>（不延迟最低 ${fmt(minTarget0)}）<button class="btn ghost xs" style="margin-left:6px;" onclick="applyQuickTrial(lastTrialSource, ${amt}, '${targetDate}', lastSwapExpId, '${swapTargetDate}')">⚡ 一键应用两笔改期</button>`;
-    } else if (r2.date) {
-      const noDelayHint = (minTarget0 >= floor) ? `；若回款不延迟可付（最低 ${fmt(minTarget0)}）` : (r0.date && r0.date < r2.date ? `；回款不延迟最早 ${r0.date.slice(5)}` : '');
-      resEl.innerHTML = `<span style="color:var(--danger);">⚠️ 对调后（若回款晚2天）在 ${minDate2.slice(5)} 最低掉至 ${fmt(minTarget2)} 破红线！</span>${comboNote} 建议主款改到 <b style="color:var(--primary);">${r2.date.slice(5)}</b>（最低 ${fmt(r2.minAfter)} ✅${noDelayHint}）<button class="btn ghost xs" style="margin-left:6px;" onclick="applyQuickTrial(lastTrialSource, ${amt}, '${r2.date}', lastSwapExpId, '${swapTargetDate}')">⚡ 应用改期（${r2.date.slice(5)}＋${swapLbl}）</button>`;
-    } else {
-      resEl.innerHTML = `<span style="color:var(--danger);">🚫 对调后（若回款晚2天）最低掉至 ${fmt(minTarget2)} 破红线</span>${comboNote}${minTarget0 >= floor ? `（若回款不延迟最低 ${fmt(minTarget0)} 尚可守住）` : '，建议把第2笔再往后推几天或分批付。'}`;
-    }
-    return;
-  }
-
-  const moveNote = origExp ? `（原排 ${origExp.date.slice(5)} 挪至 ${targetLbl}，不重复扣）` : '';
-  const actVerb = origExp ? '⚡ 改期到' : '+ 排入';
-
-  if (minTarget2 >= floor) {
-    resEl.innerHTML = `<span style="color:var(--ok);">✅ ${targetLbl}就能安全付！</span>${moveNote} 付完就算回款晚2天，最低余额仍有 <b class="num">${fmt(minTarget2)}</b> <button class="btn ghost xs" style="margin-left:6px;" onclick="applyQuickTrial(lastTrialSource, ${amt}, '${targetDate}')">${actVerb} ${targetLbl}</button>`;
-  } else if (r2.date) {
-    const noDelayHint = (minTarget0 >= floor) ? `；若回款不延迟 ${targetLbl} 可付（最低 ${fmt(minTarget0)}）` : (r0.date && r0.date < r2.date ? `；回款不延迟最早 ${r0.date.slice(5)}` : '');
-    resEl.innerHTML = `<span style="color:var(--danger);">⚠️ ${targetLbl}付（若回款晚2天）最低掉至 ${fmt(minTarget2)} 破红线！</span>${moveNote} 建议改到 <b style="color:var(--primary);">${r2.date.slice(5)}</b> 付（最低 ${fmt(r2.minAfter)} ✅${noDelayHint}）<button class="btn ghost xs" style="margin-left:6px;" onclick="applyQuickTrial(lastTrialSource, ${amt}, '${r2.date}')">${actVerb} ${r2.date.slice(5)}</button>`;
+  lastTrialDate = date;
+  lastSwapExpId = swapId;
+  lastSwapDate = swapDate;
+  const stressed = computeCurve(trial.through, false, 2, true, trial.exclude);
+  const normal = computeCurve(trial.through, false, 0, true, trial.exclude);
+  const min2 = trialMin(stressed, trial.from, trial.first, trial.second);
+  const min0 = trialMin(normal, trial.from, trial.first, trial.second);
+  const detail = '（正常回款最低 ' + fmt(min0.bal) + '）';
+  let effectiveDate = date;
+  if (min2.bal >= SAFETY_FLOOR) {
+    result.textContent = '回款晚 2 天时最低 ' + fmt(min2.bal) + '，守住红线' + detail;
   } else {
-    resEl.innerHTML = `<span style="color:var(--danger);">🚫 仅靠12月已排期回款，${targetLbl}付 ${fmt(amt)} 会击穿安全红线（最低 ${fmt(minTarget2)}）${moveNote}，需谈账期压到月底新单回款后或分批付。</span>`;
+    const suggested = findEarliestSafeDateForAmount(amount, 2, trial.through, trial.exclude, trial.second);
+    result.textContent = min2.date.slice(5) + ' 最低 ' + fmt(min2.bal) + '，跌破红线' + detail;
+    if (!suggested.date) return;
+    effectiveDate = suggested.date;
+    result.textContent += '。主款改至 ' + effectiveDate.slice(5) + ' 后，回款晚 2 天最低 ' + fmt(suggested.minAfter);
   }
+
+  const apply = document.createElement('button');
+  apply.className = 'btn ghost xs';
+  apply.style.marginLeft = '6px';
+  apply.textContent = swapId ? '应用两笔改期' : trial.isExpense ? '应用改期' : '排入待付款';
+  apply.onclick = () => applyQuickTrial(src, amount, effectiveDate, swapId, swapDate);
+  result.appendChild(apply);
 };
 
-window.applyQuickTrial = (src, amt, dt, swapId, swapDt) => {
-  let changedNotes = [];
-  if (swapId && swapDt) {
-    const se = (STATE.expenses || []).find(x => x.id === swapId);
-    if (se) {
-      se.date = swapDt;
-      changedNotes.push(`「${(se.label || '').slice(0,10)}」→${swapDt.slice(5)}`);
-    }
-  }
-  if (src && src.startsWith('exp:')) {
-    const id = src.slice(4);
-    const e = (STATE.expenses || []).find(x => x.id === id);
-    if (!e) return;
-    e.date = dt;
-    e.amount = amt;
-    changedNotes.unshift(`「${(e.label || '').slice(0,10)}」→${dt.slice(5)}`);
-    STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
-    lastTrialSource = ''; lastTrialAmount = ''; lastTrialDate = '';
-    swapTrialOpen = false; lastSwapExpId = ''; lastSwapDate = '';
-    saveState(); renderAll();
-    showToast(`已改期：${changedNotes.join('，')}`);
-    return;
-  }
-  if (src && src.startsWith('bp:')) {
-    const id = src.slice(3);
-    const idx = (STATE.batchUnpaid || []).findIndex(x => x.id === id);
-    if (idx >= 0) {
-      const item = STATE.batchUnpaid[idx];
-      STATE.expenses.push({ id: 'bp_' + Date.now(), date: dt, label: item.label, amount: amt, kind: 'custom', conditional: false, enabled: true });
-      STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
-      STATE.batchUnpaid.splice(idx, 1);
-      changedNotes.unshift(`排入${dt.slice(5)}`);
-      lastTrialSource = ''; lastTrialAmount = ''; lastTrialDate = '';
-      swapTrialOpen = false; lastSwapExpId = ''; lastSwapDate = '';
-      saveState(); renderAll();
-      showToast(`已应用：${changedNotes.join('，')}`);
-      return;
-    }
-  }
-  quickScheduleTrial(amt, dt, changedNotes);
-};
+window.applyQuickTrial = (src, amount, date, swapId, swapDate) => {
+  const trial = resolveTrial(src || '', amount, date, swapId, swapDate);
+  if (!trial) { showToast('付款项或日期已变化，请重新试算'); return; }
+  const points = computeCurve(trial.through, false, 2, true, trial.exclude);
+  const min = trialMin(points, trial.from, trial.first, trial.second);
+  if (min.bal < SAFETY_FLOOR) { showToast('试算窗口内跌破红线，请重新试算'); return; }
 
-window.quickScheduleTrial = (amt, dt, extraNotes) => {
-  const label = prompt(`将试算款项（${fmt(amt)}）排入 ${dt}，请输入供应商/事由：`, '临时采购款');
-  if (!label) return;
-  STATE.expenses.push({ id: 'trial_' + Date.now(), date: dt, label: label.trim(), amount: amt, kind: 'custom', conditional: false, enabled: true });
-  STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
+  let label = trial.primary?.label;
+  if (!trial.primary) {
+    label = prompt('将 ' + fmt(amount) + ' 排入 ' + date + '，请输入供应商或事由', '临时采购款')?.trim();
+    if (!label) return;
+  }
+  // All inputs and the full window have been validated. Commit both app
+  // changes together, after any prompt that could cancel the action.
+  if (trial.secondary) trial.secondary.date = swapDate;
+  if (trial.isExpense) {
+    trial.primary.date = date;
+    trial.primary.amount = amount;
+  } else if (trial.isPurchase) {
+    scheduleBatchItem(trial.primary, amount, date);
+  } else {
+    STATE.expenses.push({ id: newItemId('trial_'), date, label, amount,
+      kind: 'custom', conditional: false, enabled: true });
+  }
+  STATE.expenses.sort((a, b) => a.date.localeCompare(b.date));
   lastTrialSource = ''; lastTrialAmount = ''; lastTrialDate = '';
   swapTrialOpen = false; lastSwapExpId = ''; lastSwapDate = '';
-  saveState(); renderAll();
-  const tail = (extraNotes && extraNotes.length) ? `，同步 ${extraNotes.join('，')}` : '';
-  showToast(`已排入 ${dt} 待付款${tail}`);
+  saveState();
+  renderAll();
+  showToast(trial.secondary ? '两笔付款已同步改期' : '已排入 ' + date + ' 待付款');
 };
 
 const TERM_META = {
@@ -2366,7 +2437,7 @@ function renderBatchProcurement() {
   const renderRows = (list) => list.map(item => {
     const idx = unpaidAll.indexOf(item);
     const tm = TERM_META[item.term] || TERM_META.deposit;
-    const sg = item.amount > 0 ? findEarliestSafeDateForAmount(item.amount, 2, '2026-12-31') : { date: null };
+    const sg = item.amount > 0 ? findEarliestSafeDateForAmount(item.amount, 2, trialWindowEnd()) : { date: null };
     const today = getTodayStr();
     const baseStart = today > STATE.anchorDate ? today : STATE.anchorDate;
     let sugHtml = '<span class="pill gray">金额待定</span>';
@@ -2438,29 +2509,61 @@ window.editBatchItem = (el, idx, field, type) => {
     STATE.batchUnpaid[idx][field] = (type === 'number') ? Math.max(0, v) : v;
   });
 };
-window.promoteBatchItem = (idx, sugDate) => {
+function scheduleBatchItem(item, amount, date) {
+  STATE.expenses.push({
+    id: item.id, procurementId: item.id, date, label: item.label, amount,
+    kind: 'custom', conditional: false, enabled: true,
+  });
+  STATE.batchStatus[item.id] = { status: 'scheduled', expenseId: item.id };
+  STATE.batchUnpaid = STATE.batchUnpaid.filter(row => row.id !== item.id);
+}
+
+window.promoteBatchItem = (idx, suggestedDate) => {
   const item = STATE.batchUnpaid[idx];
   if (!item || item.amount <= 0) { showToast('请先填好金额再排入'); return; }
-  const dt = prompt(`将「${item.label}（${fmt(item.amount)}）」排入哪一天？（YYYY-MM-DD）`, sugDate || addDays(getTodayStr(), 3));
-  if (!dt || !/^\d{4}-\d{2}-\d{2}$/.test(dt.trim())) { showToast('日期格式应为 YYYY-MM-DD'); return; }
-  STATE.expenses.push({ id: 'from_bp_' + Date.now(), date: dt.trim(), label: item.label, amount: item.amount, kind: 'custom', conditional: false, enabled: true });
-  STATE.expenses.sort((a,b) => a.date.localeCompare(b.date));
-  STATE.batchUnpaid.splice(idx, 1);
-  saveState(); switchPayTab('sched'); renderAll(); showToast(`已排入 ${dt.trim()} 待付款`);
+  const dt = prompt('将「' + item.label + '（' + fmt(item.amount) + '）」排入哪一天？（YYYY-MM-DD）',
+    suggestedDate || addDays(payableFrom(), 3));
+  if (dt === null) return;
+  const date = dt.trim();
+  if (!validPaymentDate(date)) { showToast('请选择今天或之后的有效日期'); return; }
+  scheduleBatchItem(item, item.amount, date);
+  STATE.expenses.sort((a, b) => a.date.localeCompare(b.date));
+  saveState();
+  switchPayTab('sched');
+  renderAll();
+  showToast('已排入 ' + date + ' 待付款');
 };
+
 window.markBatchItemPaid = idx => {
   const item = STATE.batchUnpaid[idx];
-  if (!item) return;
-  const deduct = confirm(`确认将「${item.label} (${fmt(item.amount)})」标记为已付？\n\n• 点「确定」：同步扣减当前公户余额并移入已付区\n• 点「取消」：仅移入已付区（若已通过微众流水更新过余额请点取消）`);
-  if (deduct) STATE.bankBalance = Math.round((STATE.bankBalance - item.amount) * 100) / 100;
-  if (!Array.isArray(STATE.batchManualPaid)) STATE.batchManualPaid = [];
-  if ((item.pool || 'batch4') === 'batch4') {
-    STATE.batchManualPaid.unshift({ date: getTodayStr(), label: item.label, amount: item.amount });
-  }
-  STATE.batchUnpaid.splice(idx, 1);
-  saveState(); renderAll(); showToast(`已标记「${item.label}」为已付`);
+  if (!item || item.amount <= 0) { showToast('请先填好核销金额'); return; }
+  const id = item.id;
+  const amount = item.amount;
+  openPaidDialog(item, deduct => {
+    const current = STATE.batchUnpaid.find(row => row.id === id);
+    if (!current || current.amount !== amount) {
+      showToast('采购项已变化，请重新确认');
+      return;
+    }
+    STATE.batchStatus[id] = paymentRecord(amount, deduct);
+    if ((current.pool || 'batch4') === 'batch4') {
+      STATE.batchManualPaid.unshift({ id, date: getTodayStr(), label: current.label, amount });
+    }
+    STATE.batchUnpaid = STATE.batchUnpaid.filter(row => row.id !== id);
+    saveState();
+    renderAll();
+    showToast('已核销「' + current.label + '」');
+  });
 };
-window.deleteBatchUnpaid = idx => { STATE.batchUnpaid.splice(idx, 1); saveState(); renderBatchProcurement(); };
+
+window.deleteBatchUnpaid = idx => {
+  const item = STATE.batchUnpaid[idx];
+  if (!item) return;
+  STATE.batchStatus[item.id] = { status: 'removed' };
+  STATE.batchUnpaid.splice(idx, 1);
+  saveState();
+  renderBatchProcurement();
+};
 window.deleteBatchManualPaid = idx => { STATE.batchManualPaid.splice(idx, 1); saveState(); renderBatchProcurement(); };
 window.addBatchUnpaid = () => {
   const label = (document.getElementById('newBatchLabel').value || '').trim();
@@ -2468,7 +2571,7 @@ window.addBatchUnpaid = () => {
   const term = document.getElementById('newBatchTerm').value;
   const amt = parseFloat(document.getElementById('newBatchAmt').value);
   if (!label || isNaN(amt) || amt <= 0) { showToast('请填写采购项名称和金额'); return; }
-  STATE.batchUnpaid.push({ id: 'bp_' + Date.now(), pool, label, amount: amt, term, note: '手动新增待付' });
+  STATE.batchUnpaid.push({ id: newItemId('bp_'), pool, label, amount: amt, term, note: '手动新增待付' });
   document.getElementById('newBatchLabel').value = '';
   document.getElementById('newBatchAmt').value = '';
   saveState(); renderBatchProcurement(); showToast('已加入采购账本');
@@ -2517,118 +2620,190 @@ function fmtHHMM(ts) {
   return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
 }
 
+function editFields(base, local, remote) {
+  const result = { ...remote };
+  for (const [key, value] of Object.entries(local || {})) {
+    if (!same(base?.[key], value)) result[key] = value;
+  }
+  return result;
+}
+
+function mergeRows(base, local, remote, field, preserveMissing = false, allowRemoval = false) {
+  const prev = rowsBy(base, field);
+  const edits = rowsBy(local, field);
+  const result = rowsBy(remote, field);
+  for (const [key, row] of edits) {
+    if (result.has(key)) result.set(key, editFields(prev.get(key), row, result.get(key)));
+    else if (preserveMissing || !same(prev.get(key), row)) result.set(key, row);
+  }
+  if (allowRemoval) {
+    for (const key of prev.keys()) if (!edits.has(key)) result.delete(key);
+  }
+  return [...result.values()];
+}
+
+function mergeDispositions(local, remote) {
+  const result = { ...remote };
+  const rank = { scheduled: 1, removed: 2, closed: 2, paid: 3 };
+  for (const [id, value] of Object.entries(local || {})) {
+    const prior = result[id];
+    if (!prior || rank[value.status] > rank[prior.status]) {
+      result[id] = value;
+    }
+  }
+  return result;
+}
+
+function addedDeductions(base, local, remote) {
+  return ['expenseStatus', 'batchStatus'].reduce((total, field) =>
+    total + Object.entries(local[field] || {}).reduce((sum, [id, value]) =>
+      sum + (value.status === 'paid' && base[field]?.[id]?.status !== 'paid' &&
+        remote[field]?.[id]?.status !== 'paid' ? value.deducted || 0 : 0), 0), 0);
+}
+
+function mergeEdits(base, local, remote) {
+  const latest = normalizeState(remote);
+  const merged = { ...latest };
+  for (const key of ['preset', 'dailyGross', 'refundRate', 'delay', 'adDaily', 'adShortDaily',
+    'adShortDays', 'expressUnit', 'tblRange', 'batchBudget']) {
+    if (!same(base[key], local[key])) merged[key] = local[key];
+  }
+  merged.monthly = editFields(base.monthly, local.monthly, latest.monthly);
+  merged.expenseStatus = mergeDispositions(local.expenseStatus, latest.expenseStatus);
+  merged.batchStatus = mergeDispositions(local.batchStatus, latest.batchStatus);
+  merged.expenses = mergeRows(base.expenses, local.expenses, latest.expenses, 'id', true);
+  merged.expenses.sort((a, b) => a.date.localeCompare(b.date));
+  merged.batchUnpaid = mergeRows(base.batchUnpaid, local.batchUnpaid, latest.batchUnpaid, 'id');
+  merged.batchManualPaid = mergeRows(base.batchManualPaid, local.batchManualPaid, latest.batchManualPaid, 'id', false, true);
+  merged.longTerm = mergeRows(base.longTerm, local.longTerm, latest.longTerm, 'id', false, true);
+  merged.suppliers = mergeRows(base.suppliers, local.suppliers, latest.suppliers, 'name');
+  merged.advances = mergeRows(base.advances, local.advances, latest.advances, 'id');
+  if (base.baseSnap === latest.baseSnap && base.anchorDate === latest.anchorDate) {
+    merged.scheduled = mergeRows(base.scheduled, local.scheduled, latest.scheduled, 'date');
+    merged.scheduled.sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  if (local.anchorDate > latest.anchorDate && local.anchorDate !== base.anchorDate) {
+    merged.anchorDate = local.anchorDate;
+    merged.bankBalance = local.bankBalance;
+  } else if (local.anchorDate === latest.anchorDate && base.anchorDate === local.anchorDate) {
+    const localDeducted = addedDeductions(base, local, {});
+    const newDeduction = addedDeductions(base, local, latest);
+    const manualDelta = Math.round((local.bankBalance - base.bankBalance + localDeducted) * 100) / 100;
+    merged.bankBalance = Math.round((latest.bankBalance + manualDelta - newDeduction) * 100) / 100;
+  }
+  return normalizeState(merged);
+}
+
+function cloudUrl() {
+  return 'https://api.github.com/repos/' + CLOUD_CFG.owner + '/' + CLOUD_CFG.data_repo + '/contents/state.json';
+}
+
+function cloudHeaders(token) {
+  return { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' };
+}
+
+async function readCloud(token) {
+  const resp = await fetch(cloudUrl(), { headers: cloudHeaders(token), cache: 'no-store' });
+  if (!resp.ok) {
+    throw new Error(resp.status === 401 || resp.status === 403 ? '密钥无效或权限不足' : '拉取失败 (' + resp.status + ')');
+  }
+  const data = await resp.json();
+  return { sha: data.sha, doc: JSON.parse(b64DecodeUtf8(data.content)) };
+}
+
+function acceptCloud({sha, doc}) {
+  const base = cloudBaseState;
+  if (doc.baseline) {
+    BASELINE = doc.baseline;
+    try { localStorage.setItem(BASE_CACHE_KEY, JSON.stringify(BASELINE)); } catch (e) {}
+  }
+  if (!BASELINE) throw new Error('云端缺少看板基线');
+  const incoming = normalizeState(doc.state || buildDefaultState());
+  STATE = base && STATE ? mergeEdits(base, STATE, incoming) : incoming;
+  cloudBaseState = incoming;
+  cloudSha = sha;
+  cloudLastUpdatedAt = doc.updated_at || Date.now();
+  saveState(true);
+  document.getElementById('cloudLockOverlay').style.display = 'none';
+  if (BASELINE.company?.brand) {
+    document.getElementById('brandTitleSpan').textContent = BASELINE.company.brand + ' · 财务支出与现金流看板';
+  }
+  syncControlsFromState();
+  renderAll();
+}
+
 async function pullFromCloud(silent) {
   const token = getCloudToken();
-  if (!token || !CLOUD_CFG.owner || !CLOUD_CFG.data_repo) return false;
+  if (!token || !CLOUD_CFG.owner || !CLOUD_CFG.data_repo || cloudBusy) return false;
+  cloudBusy = true;
   setCloudPill('☁️ 拉取中...', 'sync-busy');
   try {
-    const url = `https://api.github.com/repos/${CLOUD_CFG.owner}/${CLOUD_CFG.data_repo}/contents/state.json?t=${Date.now()}`;
-    const resp = await fetch(url, {
-      headers: {
-        'Authorization': 'Bearer ' + token,
-        'Accept': 'application/vnd.github+json',
-      }
-    });
-    if (!resp.ok) {
-      const msg = resp.status === 401 || resp.status === 403 ? '密钥无效或权限不足' : `拉取失败 (${resp.status})`;
-      setCloudPill('☁️ 同步异常', 'sync-err');
-      if (!silent) showToast(msg);
-      return false;
-    }
-    const data = await resp.json();
-    cloudSha = data.sha;
-    const doc = JSON.parse(b64DecodeUtf8(data.content));
-    if (doc.baseline) {
-      BASELINE = doc.baseline;
-      try { localStorage.setItem(BASE_CACHE_KEY, JSON.stringify(doc.baseline)); } catch (e) {}
-    }
-    if (doc.state) {
-      STATE = doc.state;
-      if (!STATE.longTerm && BASELINE) STATE.longTerm = buildDefaultState().longTerm;
-      if (typeof STATE.adShortDaily !== 'number') STATE.adShortDaily = 80;
-      if (typeof STATE.adShortDays !== 'number') STATE.adShortDays = 7;
-      if (typeof STATE.batchBudget !== 'number' && BASELINE && BASELINE.procurement) STATE.batchBudget = BASELINE.procurement.batch_budget || 65000;
-      if (!Array.isArray(STATE.batchUnpaid) && BASELINE && BASELINE.procurement) STATE.batchUnpaid = JSON.parse(JSON.stringify(BASELINE.procurement.default_unpaid || []));
-      if (!Array.isArray(STATE.batchManualPaid)) STATE.batchManualPaid = [];
-      saveState(true);
-    } else if (BASELINE) {
-      STATE = loadState();
-    }
-    cloudLastUpdatedAt = doc.updated_at || Date.now();
-    document.getElementById('cloudLockOverlay').style.display = 'none';
-    if (BASELINE && BASELINE.company && BASELINE.company.brand) {
-      document.getElementById('brandTitleSpan').textContent = BASELINE.company.brand + ' · 财务支出与现金流看板';
-    }
-    syncControlsFromState();
-    renderAll();
+    if (STATE && !cloudBaseState) cloudBaseState = copy(STATE);
+    acceptCloud(await readCloud(token));
     setCloudPill('☁️ 已同步 ' + fmtHHMM(cloudLastUpdatedAt), 'sync-ok');
-    if (!silent) showToast('已从云端拉取最新账目');
+    if (!silent) showToast('已拉取云端账目');
+    if (!same(STATE, cloudBaseState)) scheduleCloudPush();
     return true;
   } catch (e) {
     setCloudPill('☁️ 离线/重试', 'sync-err');
-    if (!silent) showToast('云端连接失败，请检查网络');
+    if (!silent) showToast('云端连接失败，请检查网络或同步权限');
     return false;
+  } finally {
+    cloudBusy = false;
   }
 }
 
 function scheduleCloudPush() {
-  const token = getCloudToken();
-  if (!token || !CLOUD_CFG.owner || !CLOUD_CFG.data_repo || !BASELINE || !STATE) return;
+  if (!getCloudToken() || !CLOUD_CFG.owner || !CLOUD_CFG.data_repo || !BASELINE || !STATE) return;
   setCloudPill('☁️ 待同步...', 'sync-busy');
-  if (cloudPushTimer) clearTimeout(cloudPushTimer);
-  cloudPushTimer = setTimeout(() => pushToCloud(false), 1500);
+  clearTimeout(cloudPushTimer);
+  cloudPushTimer = setTimeout(pushToCloud, 1500);
 }
 
-async function pushToCloud(isRetry) {
+async function pushToCloud() {
   const token = getCloudToken();
   if (!token || !CLOUD_CFG.owner || !CLOUD_CFG.data_repo || !BASELINE || !STATE) return;
+  if (cloudBusy) { scheduleCloudPush(); return; }
+  cloudBusy = true;
   setCloudPill('☁️ 同步中...', 'sync-busy');
   try {
-    const url = `https://api.github.com/repos/${CLOUD_CFG.owner}/${CLOUD_CFG.data_repo}/contents/state.json`;
-    if (!cloudSha) {
-      const g = await fetch(url + '?t=' + Date.now(), {
-        headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json' }
+    if (!cloudSha) acceptCloud(await readCloud(token));
+    const mobile = /iPhone|iPad|Android|Mobile/i.test(navigator.userAgent);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const now = Date.now();
+      const snapshot = copy(STATE);
+      const doc = { schema_version: 2, updated_at: now, updated_by: mobile ? 'mobile_pwa' : 'desktop_web',
+        baseline: BASELINE, state: snapshot };
+      const resp = await fetch(cloudUrl(), {
+        method: 'PUT',
+        headers: { ...cloudHeaders(token), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sha: cloudSha,
+          message: 'sync: dashboard edit ' + new Date(now).toISOString().slice(0, 19),
+          content: b64EncodeUtf8(JSON.stringify(doc)),
+        }),
       });
-      if (g.ok) { const gd = await g.json(); cloudSha = gd.sha; }
-    }
-    const nowTs = Date.now();
-    const isMob = /iPhone|iPad|Android|Mobile/i.test(navigator.userAgent);
-    const doc = {
-      schema_version: 1,
-      updated_at: nowTs,
-      updated_by: isMob ? 'mobile_pwa' : 'desktop_web',
-      baseline: BASELINE,
-      state: STATE,
-    };
-    const body = {
-      message: 'sync: ' + (isMob ? 'mobile' : 'web') + ' edit ' + new Date(nowTs).toISOString().slice(0,19),
-      content: b64EncodeUtf8(JSON.stringify(doc, null, 2)),
-    };
-    if (cloudSha) body.sha = cloudSha;
-    const resp = await fetch(url, {
-      method: 'PUT',
-      headers: {
-        'Authorization': 'Bearer ' + token,
-        'Accept': 'application/vnd.github+json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-    });
-    if (resp.status === 409 && !isRetry) {
-      cloudSha = null;
-      return pushToCloud(true);
-    }
-    if (!resp.ok) {
-      setCloudPill('☁️ 上传失败', 'sync-err');
-      showToast('云端上传失败，已暂存本地');
+      if (resp.status === 409 && attempt < 2) {
+        acceptCloud(await readCloud(token));
+        continue;
+      }
+      if (!resp.ok) throw new Error('上传失败 (' + resp.status + ')');
+
+      const result = await resp.json();
+      cloudSha = result.content.sha;
+      cloudBaseState = snapshot;
+      cloudLastUpdatedAt = now;
+      saveState(true);
+      setCloudPill('☁️ 已同步 ' + fmtHHMM(now), 'sync-ok');
+      if (!same(STATE, snapshot)) scheduleCloudPush();
       return;
     }
-    const rd = await resp.json();
-    cloudSha = rd.content && rd.content.sha ? rd.content.sha : cloudSha;
-    cloudLastUpdatedAt = nowTs;
-    setCloudPill('☁️ 已同步 ' + fmtHHMM(nowTs), 'sync-ok');
   } catch (e) {
     setCloudPill('☁️ 离线暂存', 'sync-err');
+    showToast('云端上传未完成，修改已暂存本地');
+  } finally {
+    cloudBusy = false;
   }
 }
 
