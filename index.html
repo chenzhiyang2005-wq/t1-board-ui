@@ -1156,7 +1156,10 @@ window.markExpPaid = idx => {
 };
 window.editSchedCell = (el, dateStr, field) => {
   let row = STATE.scheduled.find(r => r.date === dateStr);
-  const cur = row ? (row[field] || 0) : 0;
+  const prev = STATE.scheduled.find(r => r.date === addDays(dateStr, -1));
+  const prevA = prev?.tb_alipay ?? ((prev?.taobao || 0) - (prev?.tb_wechat || 0));
+  const prevW = row?.tb_wechat || 0;
+  const cur = field === 'taobao' ? prevA + prevW : (row?.[field] || 0);
   startEdit(el, cur, 'number', v => {
     const val = Math.max(0, v);
     if (!row) {
@@ -1164,18 +1167,17 @@ window.editSchedCell = (el, dateStr, field) => {
       STATE.scheduled.push(row);
       STATE.scheduled.sort((a,b) => a.date.localeCompare(b.date));
     }
-    row[field] = val;
     if (field === 'taobao') {
-      const prevA = row.tb_alipay || 0;
-      const prevW = row.tb_wechat || 0;
-      if (val === 0) { row.tb_alipay = 0; row.tb_wechat = 0; }
-      else if (prevA + prevW > 0) {
-        const ratio = prevA / (prevA + prevW);
-        row.tb_alipay = Math.round(val * ratio * 100) / 100;
-        row.tb_wechat = Math.round((val - row.tb_alipay) * 100) / 100;
-      } else {
-        row.tb_alipay = val; row.tb_wechat = 0;
+      const shareA = cur ? Math.round(val * prevA / cur * 100) / 100 : 0;
+      if (prev && prevA) {
+        prev.tb_alipay = shareA;
+        prev.taobao = shareA + (prev.tb_wechat || 0);
       }
+      row.tb_alipay ??= (row.taobao || 0) - prevW;
+      row.tb_wechat = Math.round((val - shareA) * 100) / 100;
+      row.taobao = row.tb_alipay + row.tb_wechat;
+    } else {
+      row[field] = val;
     }
   });
 };
@@ -1457,17 +1459,23 @@ function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false, delayO
 
   const schedMap = {};
   for (const row of STATE.scheduled) {
-    if (row.date < startDate) continue;
     const nd = addDays(row.date, delay);
+    const alipay = row.tb_alipay ?? ((row.taobao || 0) - (row.tb_wechat || 0));
+    const bankDay = addDays(nd, 1);
+    if (alipay && bankDay >= startDate && bankDay <= horizonEnd) {
+      if (!schedMap[bankDay]) schedMap[bankDay] = { tb: 0, tbA: 0, tbW: 0, dy: 0, red: 0, pdd: 0, tot: 0 };
+      schedMap[bankDay].tb += alipay;
+      schedMap[bankDay].tbA += alipay;
+      schedMap[bankDay].tot += alipay;
+    }
     if (nd >= startDate && nd <= horizonEnd) {
       if (!schedMap[nd]) schedMap[nd] = { tb: 0, tbA: 0, tbW: 0, dy: 0, red: 0, pdd: 0, tot: 0 };
-      schedMap[nd].tb += (row.taobao || 0);
-      schedMap[nd].tbA += (row.tb_alipay != null ? row.tb_alipay : (row.taobao || 0));
+      schedMap[nd].tb += (row.tb_wechat || 0);
       schedMap[nd].tbW += (row.tb_wechat || 0);
       schedMap[nd].dy += (row.douyin || 0);
       schedMap[nd].red += (row.red || 0);
       schedMap[nd].pdd += (row.pdd || 0);
-      schedMap[nd].tot += (row.taobao || 0) + (row.douyin || 0) + (row.red || 0) + (row.pdd || 0);
+      schedMap[nd].tot += (row.tb_wechat || 0) + (row.douyin || 0) + (row.red || 0) + (row.pdd || 0);
     }
   }
 
@@ -1514,7 +1522,8 @@ function computeCurve(horizonEnd='2027-01-20', includeRecurringFeb=false, delayO
     let newSalesIn = 0;
     if (netDaily > 0 && cur > startDate) {
       for (const channel of channels) {
-        if (addDays(cur, -channel.lag - delay) >= projectedShipStart) {
+        const bankLag = channel.name === '淘宝-支付宝' ? 1 : 0;
+        if (addDays(cur, -channel.lag - delay - bankLag) >= projectedShipStart) {
           newSalesIn += netDaily * channel.weight * channel.net;
         }
       }
